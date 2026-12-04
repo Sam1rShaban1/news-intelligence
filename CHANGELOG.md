@@ -57,6 +57,8 @@ Pipeline accuracy + throughput overhaul. **After deploying:** run
 ### Security
 - Patched pins flagged by pip-audit: brotli 1.2.1, certifi 2026.11.20,
   filelock 4.3.2, lxml-html-clean 0.4.7, pillow 13.0.0, soupsieve 4.1.4.
+- UI toolchain Dependabot alerts: vite 8.4.1, vitest 4.1.12, source-map-js
+  1.3.0; tinypool removed from the tree.
 
 ### Removed
 - `src/main.py`, the in-worker fetch loop, `scripts/redetect_language.py` and
