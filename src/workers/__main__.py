@@ -1,4 +1,4 @@
-"""Main worker entrypoint — runs scheduler + fetch + extract + analyze workers concurrently."""
+"""Main worker entrypoint — scheduler (feed discovery) + extract + sentiment workers."""
 
 import logging
 import sys
@@ -8,8 +8,7 @@ from config.settings import settings
 from src.scheduler.scheduler import run_scheduler
 from src.workers.analyze import run_analyze_worker_loop
 from src.workers.extract import run_extract_worker_loop
-from src.workers.fetch import run_fetch_worker_loop
-from src.workers.lifecycle import WorkerConfig, install_signal_handlers, is_shutdown_requested
+from src.workers.lifecycle import WorkerConfig, install_signal_handlers, wait_for_shutdown
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper()),
@@ -24,24 +23,25 @@ def main() -> None:
     logger.info("News Intelligence worker starting...")
 
     config = WorkerConfig(
-        poll_interval=5,
+        poll_interval=settings.poll_interval_seconds,
         batch_size=settings.batch_size,
         zombie_timeout_minutes=settings.zombie_timeout_minutes,
         max_retries=settings.max_retries,
     )
 
-    # Run all workers concurrently
-    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="worker") as executor:
-        executor.submit(run_scheduler, config)
-        executor.submit(run_fetch_worker_loop, config)
-        executor.submit(run_extract_worker_loop, config)
-        executor.submit(run_analyze_worker_loop, config)
-
-        # Block until shutdown signal
-        while not is_shutdown_requested():
-            pass
-
+    # Feed discovery is driven by the scheduler (every scan_interval_minutes);
+    # extract + sentiment drain their queues and sleep `poll_interval` when idle.
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="worker") as executor:
+        futures = [
+            executor.submit(run_scheduler, config),
+            executor.submit(run_extract_worker_loop, config),
+            executor.submit(run_analyze_worker_loop, config),
+        ]
+        wait_for_shutdown()
         logger.info("Shutting down worker threads...")
+    for f in futures:
+        if f.exception():
+            logger.error("Worker thread crashed: %s", f.exception())
 
 
 if __name__ == "__main__":

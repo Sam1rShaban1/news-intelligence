@@ -3,7 +3,7 @@
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
 from src.collector.dedup import compute_content_hash
 from src.collector.extractor import extract_article
@@ -12,7 +12,8 @@ from src.db.session import SessionLocal
 from src.nlp.language import detect_language
 from src.nlp.normalize import normalize_text
 from src.nlp.summarize import extractive_summary
-from src.workers.lifecycle import WorkerConfig, is_shutdown_requested
+from src.workers.claim import claim_batch
+from src.workers.lifecycle import WorkerConfig, is_shutdown_requested, run_loop
 
 logger = logging.getLogger(__name__)
 
@@ -29,29 +30,17 @@ def find_duplicate(db, article_id: int, content_hash: str) -> int | None:
     return row[0] if row else None
 
 
-def claim_articles(session, batch_size: int, zombie_timeout_minutes: int) -> list[Article]:
-    """
-    Claim articles ready for extraction using SELECT ... FOR UPDATE SKIP LOCKED.
-    Returns claimed articles.
-    """
-    cutoff = text("now() - INTERVAL '1 minute' * :minutes").bindparams(
-        minutes=zombie_timeout_minutes
+def claim_articles(session, config: WorkerConfig) -> list[Article]:
+    """Atomically claim articles ready for extraction (see src.workers.claim)."""
+    return claim_batch(
+        session,
+        ready=["new", "fetched"],
+        in_progress="extracting",
+        order_col="discovered_at",
+        batch_size=config.batch_size,
+        zombie_timeout_minutes=config.zombie_timeout_minutes,
+        max_retries=config.max_retries,
     )
-
-    # Claim new articles or zombies (including our own in-progress state, so a
-    # worker killed mid-extract is reclaimed after the zombie timeout).
-    query = (
-        select(Article)
-        .where(
-            Article.status.in_(["fetched", "new", "extracting"]),
-            (Article.started_at.is_(None)) | (Article.started_at < cutoff),
-            Article.retry_count < 3,
-        )
-        .order_by(Article.discovered_at)
-        .limit(batch_size)
-        .with_for_update(skip_locked=True)
-    )
-    return session.execute(query).scalars().all()
 
 
 def run_extract_cycle(config: WorkerConfig) -> int:
@@ -59,22 +48,27 @@ def run_extract_cycle(config: WorkerConfig) -> int:
     extracted_count = 0
 
     with SessionLocal() as session:
-        articles = claim_articles(session, config.batch_size, config.zombie_timeout_minutes)
+        articles = claim_articles(session, config)
 
         for article in articles:
             if is_shutdown_requested():
-                break
-
-            # Mark as being processed (distinct in-progress state).
-            article.status = "extracting"
-            article.started_at = datetime.now(timezone.utc)
-            session.commit()
+                # Release the claim so the next run picks it up immediately.
+                article.status = "fetched"
+                article.started_at = None
+                session.commit()
+                continue
 
             try:
                 result = extract_article(article.url)
 
-                article.title = result["title"] or article.title
-                article.author = result["author"] or article.author
+                article.title = (result["title"] or article.title or None)
+                if article.title:
+                    article.title = article.title[:500]
+                article.author = (result["author"] or article.author or None)
+                if article.author:
+                    article.author = article.author[:300]
+                if not article.published_date and result.get("published_date"):
+                    article.published_date = result["published_date"]
                 article.content = result["content"]
                 article.content_hash = compute_content_hash(article.content or "")
                 # Prefer our extractive summary; fall back to the extractor's.
@@ -83,7 +77,9 @@ def run_extract_cycle(config: WorkerConfig) -> int:
                     summary = extractive_summary(article.content)
                 article.summary = summary or article.summary
                 article.word_count = result["word_count"]
-                article.language = detect_language(article.title or article.content)
+                article.language = detect_language(
+                    f"{article.title or ''} {(article.content or '')[:1000]}"
+                )
 
                 # Near-duplicate: same body already ingested from another
                 # source/URL. Mark this copy as duplicate (no double NLP/story).
@@ -131,20 +127,6 @@ def run_extract_cycle(config: WorkerConfig) -> int:
 
 
 def run_extract_worker_loop(config: WorkerConfig | None = None) -> None:
-    """Main extract worker loop — runs until shutdown signal."""
+    """Main loop — runs until shutdown signal."""
     config = config or WorkerConfig()
-    logger.info("Extract worker started, polling every %ds", config.poll_interval)
-
-    while not is_shutdown_requested():
-        try:
-            count = run_extract_cycle(config)
-            if count:
-                logger.info("Extract cycle: %d articles extracted", count)
-        except Exception as e:
-            logger.error("Extract cycle error: %s", e, exc_info=True)
-
-        for _ in range(config.poll_interval):
-            if is_shutdown_requested():
-                break
-
-    logger.info("Extract worker stopped")
+    run_loop("Extract worker", lambda: run_extract_cycle(config), config.poll_interval)

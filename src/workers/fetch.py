@@ -73,19 +73,21 @@ def _process_source(session, source: Source, entries: list[dict]) -> int:
         logger.info("No articles found for %s", source.name)
         return 0
 
+    # One query for the whole feed instead of one per entry.
+    by_hash = {compute_url_hash(e["url"]): e for e in entries}
+    known = set(
+        session.execute(
+            select(Article.url_hash).where(Article.url_hash.in_(list(by_hash)))
+        ).scalars()
+    )
+
     new_count = 0
-    for entry in entries:
+    for url_hash, entry in by_hash.items():
         if is_shutdown_requested():
             break
-
-        url = entry["url"]
-        url_hash = compute_url_hash(url)
-
-        exists = session.execute(
-            select(Article.id).where(Article.url_hash == url_hash)
-        ).scalar()
-        if exists:
+        if url_hash in known:
             continue
+        url = entry["url"]
 
         article = Article(
             source_id=source.id,
@@ -95,7 +97,7 @@ def _process_source(session, source: Source, entries: list[dict]) -> int:
             author=entry.get("author"),
             published_date=entry.get("published_date"),
             summary=entry.get("summary"),
-            language=detect_language(entry.get("title")),
+            language=detect_language(f"{entry.get('title') or ''} {entry.get('summary') or ''}"),
             status="new",
         )
         session.add(article)
@@ -107,24 +109,3 @@ def _process_source(session, source: Source, entries: list[dict]) -> int:
         logger.info("Discovered %d new articles for %s", new_count, source.name)
 
     return new_count
-
-
-def run_fetch_worker_loop(config: WorkerConfig | None = None) -> None:
-    """Main fetch worker loop — runs until shutdown signal."""
-    config = config or WorkerConfig()
-    logger.info("Fetch worker started, polling every %ds", config.poll_interval)
-
-    while not is_shutdown_requested():
-        try:
-            count = run_fetch_cycle(config)
-            if count:
-                logger.info("Fetch cycle complete: %d new articles", count)
-        except Exception as e:
-            logger.error("Fetch cycle error: %s", e, exc_info=True)
-
-        # Sleep in short increments so we can respond to shutdown
-        for _ in range(config.poll_interval):
-            if is_shutdown_requested():
-                break
-
-    logger.info("Fetch worker stopped")
