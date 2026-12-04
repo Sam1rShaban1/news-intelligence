@@ -23,11 +23,11 @@ import logging
 import os
 import sys
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 
-from src.db.models.entity_edge import EntityEdge
 from src.db.models.entity_node import EntityNode
 from src.db.session import SessionLocal
+from src.nlp.merge import merge_nodes
 from src.nlp.normalize import entity_similarity
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -90,83 +90,19 @@ def _find_similarity_merges(nodes):
                     yield a, b, round(score, 3)
 
 
-def _repoint_entities(session, variant_id, canonical_id):
-    session.execute(
-        text("UPDATE entities SET node_id = :c WHERE node_id = :v").bindparams(
-            c=canonical_id, v=variant_id
-        )
-    )
-
-
-def _repoint_edges(session, variant_id, canonical_id):
-    for a_id, b_id, w in session.execute(
-        select(EntityEdge.node_a_id, EntityEdge.node_b_id, EntityEdge.weight).where(
-            (EntityEdge.node_a_id == variant_id) | (EntityEdge.node_b_id == variant_id)
-        )
-    ).all():
-        a = canonical_id if a_id == variant_id else a_id
-        b = canonical_id if b_id == variant_id else b_id
-        if a == b:
-            session.execute(
-                text("DELETE FROM entity_edges WHERE node_a_id = :a AND node_b_id = :b").bindparams(
-                    a=a, b=b
-                )
-            )
-            continue
-        if a > b:
-            a, b = b, a
-        session.execute(
-            text(
-                "INSERT INTO entity_edges (node_a_id, node_b_id, weight) "
-                "VALUES (:a, :b, :w) "
-                "ON CONFLICT (node_a_id, node_b_id) DO UPDATE SET weight = entity_edges.weight + :w"
-            ).bindparams(a=a, b=b, w=w)
-        )
-        session.execute(
-            text("DELETE FROM entity_edges WHERE node_a_id = :a AND node_b_id = :b").bindparams(
-                a=a_id, b=b_id
-            )
-        )
-
-
-def _repoint_stories(session, variant_id, canonical_id):
-    session.execute(
-        text(
-            "UPDATE stories SET entity_node_ids = ("
-            "  SELECT ARRAY_AGG(DISTINCT x ORDER BY x) FROM unnest(ARRAY("
-            "    SELECT CASE WHEN x = :v THEN :c ELSE x END FROM unnest(entity_node_ids) AS t(x)"
-            "  )) AS u(x) WHERE x IS NOT NULL"
-            ") WHERE :v = ANY(entity_node_ids)"
-        ).bindparams(v=variant_id, c=canonical_id)
-    )
-
-
 def _merge_cluster(session, ids, nodes):
-    """Collapse all `ids` into the highest-mention-count node; delete the rest."""
+    """Collapse all `ids` into the highest-mention-count node (lossless)."""
     canonical_id = max(ids, key=lambda nid: (nodes[nid]["mentions"], -len(nodes[nid]["canonical"])))
     variants = [nid for nid in ids if nid != canonical_id]
     if not variants:
         return
-
-    c_node = session.get(EntityNode, canonical_id)
-    for v_id in variants:
-        v_node = session.get(EntityNode, v_id)
-        _repoint_entities(session, v_id, canonical_id)
-        _repoint_edges(session, v_id, canonical_id)
-        _repoint_stories(session, v_id, canonical_id)
-        c_node.mention_count = (c_node.mention_count or 0) + (v_node.mention_count or 0)
-        if v_node.aliases:
-            existing = list(c_node.aliases or [])
-            for al in v_node.aliases:
-                if al not in existing:
-                    existing.append(al)
-            c_node.aliases = existing
-        session.delete(v_node)
-        logger.info(
-            "MERGE %s (id=%s, mc=%s) -> %s (id=%s, mc=%s)",
-            nodes[v_id]["canonical"], v_id, v_node.mention_count,
-            nodes[canonical_id]["canonical"], canonical_id, c_node.mention_count,
-        )
+    merge_nodes(session, canonical_id, variants)
+    logger.info(
+        "MERGE [%s] -> %s (id=%s)",
+        ", ".join(f"{nodes[v]['canonical']}({nodes[v]['mentions']})" for v in variants),
+        nodes[canonical_id]["canonical"],
+        canonical_id,
+    )
 
 
 def main() -> int:
