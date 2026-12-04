@@ -61,7 +61,7 @@ def test_ner_resolve_overlaps_keeps_best_label_per_span():
 def test_normalize_text_keeps_digits_but_entity_keys_do_not():
     assert normalize_text("COVID-19 во Скопје 2026") == "covid 19 vo skopje 2026"
     assert normalize_entity("skopje12") == "skopje"
-    assert normalize_entity("north-macedonia") == "northmacedonia"  # persisted key format
+    assert normalize_entity("north-macedonia") == "north macedonia"
 
 
 # ---- DB-backed --------------------------------------------------------------

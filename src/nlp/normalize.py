@@ -43,6 +43,10 @@ def _fold(text: str) -> str:
     return s.lower()
 
 
+# Word-joining punctuation becomes a space so "North-Macedonia", "North
+# Macedonia" and "north/macedonia" share one key; other punctuation (U.S.,
+# O'Brien) is deleted.
+_JOINERS = re.compile(r"[-\u2010-\u2015/_]+")
 _NON_ALPHA = re.compile(r"[^a-z\s]")
 _NON_ALNUM = re.compile(r"[^a-z0-9\s]")
 
@@ -51,16 +55,18 @@ def normalize_entity(text: str, label: str | None = None) -> str:
     """Return a canonical lowercase key for an entity surface form.
 
     Handles cross-script normalization (Macedonian Cyrillic -> Latin, Turkish /
-    Albanian diacritic folding) and lowercasing, then deletes digits/punctuation
-    ("skopje12" -> "skopje", "north-macedonia" -> "northmacedonia"). These keys
-    are persisted as `entity_nodes.canonical_text`: changing this function
-    splits existing nodes, so treat it as a data migration. Remaining
+    Albanian diacritic folding) and lowercasing; hyphens/slashes become spaces
+    and other digits/punctuation are deleted ("skopje12" -> "skopje",
+    "north-macedonia" -> "north macedonia", "U.S." -> "us"). These keys are
+    persisted as `entity_nodes.canonical_text`: changing this function splits
+    existing nodes, so ship a re-keying pass with it
+    (scripts/renormalize_entities.py). Remaining
     variants (shkup/shkupi, macedonia/maqedonia) are merged explicitly by
     scripts/merge_entities.py and the Wikidata merge, not here.
     """
     if not text:
         return ""
-    return " ".join(_NON_ALPHA.sub("", " ".join(_fold(text).split())).split())
+    return " ".join(_NON_ALPHA.sub("", _JOINERS.sub(" ", _fold(text))).split())
 
 
 # Common inflectional suffixes (Albanian, Macedonian, Slavic, Turkish-ish) used to

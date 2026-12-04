@@ -8,7 +8,7 @@ no new model — uses Jaccard overlap of canonical entity-node id sets.
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from src.db.models.article import Article
 from src.db.models.entity import Entity
@@ -22,6 +22,8 @@ STORY_JACCARD_THRESHOLD = 0.5
 # merely overlap on a single entity (Jaccard can still be high for tiny sets) are kept
 # as separate stories.
 STORY_MIN_SHARED_ENTITIES = 2
+# pg_advisory_xact_lock key for story find-or-create (arbitrary, app-unique).
+_STORY_LOCK_KEY = 0x5704_1E5
 
 
 def article_entity_ids(session, article_id: int) -> set[int]:
@@ -127,6 +129,11 @@ def assign_story(session, article: Article, recompute: bool = True) -> Story | N
     art_ids = article_entity_ids(session, article.id)
     if not art_ids:
         return None
+
+    # Serialize find-or-create across NER replicas: without this, two workers
+    # can both see "no matching story" and each create one. Transaction-scoped,
+    # released on commit/rollback; the critical section is a few queries.
+    session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _STORY_LOCK_KEY})
 
     window = datetime.now(timezone.utc) - timedelta(days=STORY_WINDOW_DAYS)
     candidates = session.execute(
