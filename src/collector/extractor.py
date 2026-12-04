@@ -1,10 +1,13 @@
-"""Article content extractor — newspaper4k primary, BeautifulSoup fallback."""
+"""Article content extractor — trafilatura primary, newspaper4k, then BeautifulSoup.
+
+The page is fetched once (SSRF-guarded) and the HTML handed to each extractor in turn.
+"""
 
 import logging
 import warnings
+from datetime import datetime, timezone
 from typing import Any
 
-import httpx
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
 from config.settings import settings
@@ -17,35 +20,72 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 logger = logging.getLogger(__name__)
 
-_client: httpx.Client | None = None
+def _decode(result) -> str:
+    """Decode a FetchResult body using the declared charset, falling back to UTF-8."""
+    charset = "utf-8"
+    for key, value in result.headers:
+        if key.lower() == "content-type" and "charset=" in value.lower():
+            charset = value.lower().split("charset=")[-1].split(";")[0].strip().strip('"')
+    try:
+        return result.body.decode(charset, "replace")
+    except LookupError:
+        return result.body.decode("utf-8", "replace")
 
 
-def _get_client() -> httpx.Client:
-    global _client
-    if _client is None or _client.is_closed:
-        _client = httpx.Client(
-            timeout=settings.http_timeout,
-            headers={"User-Agent": settings.user_agent},
-            follow_redirects=False,
+def _fetch_html(url: str) -> str:
+    """Fetch once through the SSRF guard. Raises on blocked/failed/non-2xx."""
+    result = safe_fetch(url, timeout=settings.http_timeout, user_agent=settings.user_agent)
+    if result.status >= 400:
+        raise RuntimeError(f"HTTP {result.status} for {url}")
+    return _decode(result)
+
+
+def extract_with_trafilatura(url: str, html: str) -> dict[str, Any] | None:
+    """trafilatura main-content extraction (strips nav / related links / footers)."""
+    try:
+        import trafilatura
+    except ImportError:
+        return None
+    try:
+        doc = trafilatura.bare_extraction(
+            html,
+            url=url,
+            include_comments=False,
+            include_tables=False,
+            with_metadata=True,
+            as_dict=True,
         )
-    return _client
+    except Exception as e:
+        logger.debug("trafilatura failed for %s: %s", url, e)
+        return None
+    if not doc:
+        return None
+    text = (doc.get("text") or "").strip()
+    if len(text) < 200:  # teaser / paywall stub — let the next extractor try
+        return None
+    published = None
+    if doc.get("date"):
+        try:
+            published = datetime.fromisoformat(doc["date"]).replace(tzinfo=timezone.utc)
+        except ValueError:
+            published = None
+    return {
+        "title": doc.get("title") or "",
+        "content": text,
+        "author": doc.get("author"),
+        "published_date": published,
+        "summary": doc.get("description") or "",
+        "word_count": len(text.split()),
+    }
 
 
-def close_client() -> None:
-    global _client
-    if _client is not None and not _client.is_closed:
-        _client.close()
-        _client = None
-
-
-def extract_with_newspaper(url: str) -> dict[str, Any] | None:
-    """Try newspaper4k extraction. Returns None on failure."""
+def extract_with_newspaper(url: str, html: str) -> dict[str, Any] | None:
+    """newspaper4k extraction from already-fetched HTML. None on failure."""
     try:
         import newspaper
 
-        result = safe_fetch(url)
-        article = newspaper.Article(url, language="en")
-        article.set_html(result.body.decode("utf-8", "replace"))
+        article = newspaper.Article(url)
+        article.download(input_html=html)
         article.parse()
 
         text = article.text or ""
@@ -65,18 +105,11 @@ def extract_with_newspaper(url: str) -> dict[str, Any] | None:
         return None
 
 
-def extract_with_bs4(url: str) -> dict[str, Any] | None:
-    """BeautifulSoup fallback extraction."""
-    try:
-        result = safe_fetch(url)
-        if result.status >= 400:
-            logger.debug("BS4 fetch failed for %s: HTTP %s", url, result.status)
-            return None
-    except ValueError as e:
-        logger.debug("BS4 fetch blocked for %s: %s", url, e)
-        return None
-
-    soup = BeautifulSoup(result.body.decode("utf-8", "replace"), "html.parser")
+def extract_with_bs4(html: str) -> dict[str, Any] | None:
+    """BeautifulSoup fallback extraction from already-fetched HTML."""
+    soup = BeautifulSoup(html, "lxml")
+    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "form"]):
+        tag.decompose()
 
     # Title
     title = ""
@@ -129,15 +162,16 @@ def extract_with_bs4(url: str) -> dict[str, Any] | None:
 
 def extract_article(url: str) -> dict[str, Any]:
     """
-    Extract article content. Tries newspaper4k first, falls back to BS4.
+    Extract article content: trafilatura, then newspaper4k, then BS4 (one fetch).
     Returns dict with: title, content, author, published_date, summary, word_count.
     Raises RuntimeError if extraction fails.
     """
-    result = extract_with_newspaper(url)
-    if result:
-        return result
-
-    result = extract_with_bs4(url)
+    html = _fetch_html(url)
+    result = (
+        extract_with_trafilatura(url, html)
+        or extract_with_newspaper(url, html)
+        or extract_with_bs4(html)
+    )
     if result:
         return result
 
