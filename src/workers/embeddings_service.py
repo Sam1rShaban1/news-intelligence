@@ -8,59 +8,55 @@ otherwise) and stores it, enabling semantic / nearest-neighbour search.
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from config.settings import settings
 from src.db.models.article import Article
 from src.db.session import SessionLocal
-from src.nlp.embeddings import get_embedder
-from src.workers.lifecycle import WorkerConfig, install_signal_handlers, is_shutdown_requested
+from src.nlp.embeddings import MAX_EMBED_CHARS, get_embedder
+from src.workers.lifecycle import WorkerConfig, install_signal_handlers, run_loop
 
 logger = logging.getLogger(__name__)
 
 
-def run_embeddings_cycle(config: WorkerConfig, batch_size: int = 32) -> int:
+def run_embeddings_cycle(config: WorkerConfig, batch_size: int = 64) -> int:
     """One pass: embed analyzed articles that have no embedding yet. Returns count."""
     embedder = get_embedder()
-    now = datetime.now(timezone.utc)
-    done = 0
     with SessionLocal() as db:
-        articles = db.execute(
-            select(Article)
+        rows = db.execute(
+            select(Article.id, Article.title, Article.summary, Article.content)
             .where(Article.status == "analyzed", Article.embedding.is_(None))
+            .order_by(Article.id.desc())  # newest first: most likely to be searched
             .limit(batch_size)
-        ).scalars().all()
-        if not articles:
+        ).all()
+        if not rows:
             return 0
-        for a in articles:
-            text = " ".join(
-                part for part in (a.title, a.summary, a.content) if part
-            )
-            vec = embedder.embed([text or a.url or ""])[0]
-            a.embedding = vec
-            a.embedded_at = now
-            done += 1
+        texts = [
+            " ".join(p for p in (r.title, r.summary, (r.content or "")[:MAX_EMBED_CHARS]) if p)
+            or " "
+            for r in rows
+        ]
+        vectors = embedder.embed(texts)
+        now = datetime.now(timezone.utc)
+        db.execute(
+            update(Article),
+            [
+                {"id": r.id, "embedding": v, "embedded_at": now}
+                for r, v in zip(rows, vectors)
+            ],
+        )
         db.commit()
-    return done
+    return len(rows)
 
 
 def run_embeddings_worker_loop(config: WorkerConfig | None = None) -> None:
+    """Main loop — runs until shutdown signal."""
     if not settings.feature_embeddings:
         logger.warning("FEATURE_EMBEDDINGS is disabled — embeddings worker will not run. Exiting.")
         return
     config = config or WorkerConfig()
-    logger.info("Embeddings worker started, embedding every %ds", config.poll_interval)
-    while not is_shutdown_requested():
-        try:
-            n = run_embeddings_cycle(config)
-            if n:
-                logger.info("Embeddings cycle: %d article(s) embedded", n)
-        except Exception as e:
-            logger.error("Embeddings cycle error: %s", e, exc_info=True)
-        for _ in range(config.poll_interval):
-            if is_shutdown_requested():
-                break
-    logger.info("Embeddings worker stopped")
+    run_loop("Embeddings worker", lambda: run_embeddings_cycle(config), config.poll_interval)
+
 
 
 def main() -> None:

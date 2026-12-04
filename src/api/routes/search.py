@@ -1,10 +1,11 @@
 """Search route — PostgreSQL full-text search across articles with filters."""
 
+import heapq
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, literal_column, select, text
 from sqlalchemy.orm import Session
 
 from config.settings import settings
@@ -14,7 +15,7 @@ from src.db.models.article import Article
 from src.db.models.entity import Entity
 from src.db.models.entity_node import EntityNode
 from src.db.models.source import Source
-from src.nlp.embeddings import cosine, get_embedder
+from src.nlp.embeddings import EMBED_DIM, cosine, get_embedder
 from src.nlp.normalize import normalize_text
 
 router = APIRouter(tags=["search"])
@@ -148,6 +149,19 @@ def search_articles(
     }
 
 
+_PGVECTOR: bool | None = None
+
+
+def _has_pgvector(db: Session) -> bool:
+    """True if the pgvector extension is installed (checked once per process)."""
+    global _PGVECTOR
+    if _PGVECTOR is None:
+        _PGVECTOR = bool(
+            db.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).scalar()
+        )
+    return _PGVECTOR
+
+
 @router.post("/search/semantic", response_model=None)
 def semantic_search(body: SemanticQuery, db: Session = Depends(get_db)) -> dict:
     """Nearest-neighbour search over precomputed article embeddings (VPS tier).
@@ -163,25 +177,45 @@ def semantic_search(body: SemanticQuery, db: Session = Depends(get_db)) -> dict:
     if len(q) < 2:
         raise HTTPException(status_code=400, detail="Query too short")
 
-    embedder = get_embedder()
-    qvec = embedder.embed([q])[0]
+    qvec = get_embedder().embed([q])[0]
+    limit = max(1, min(body.limit, 100))
 
-    rows = db.execute(
-        select(Article, Source.name.label("source_name"))
-        .join(Source, Source.id == Article.source_id)
-        .where(Article.status == "analyzed", Article.embedding.isnot(None))
-    ).all()
+    if _has_pgvector(db):
+        # Index-backed ANN (HNSW expression index from migration 015).
+        # Must match the index expression exactly for the planner to use HNSW.
+        dist = literal_column(
+            f"(embedding::vector({EMBED_DIM})) <=> CAST(:qvec AS vector({EMBED_DIM}))"
+        )
+        stmt = (
+            select(Article.id, (1 - dist).label("sim"))
+            .where(Article.status == "analyzed", Article.embedding.isnot(None))
+            .order_by(dist)
+            .limit(limit)
+        )
+        if body.language:
+            stmt = stmt.where(Article.language == body.language)
+        ranked = [(r.sim, r.id) for r in db.execute(stmt, {"qvec": str(list(qvec))})]
+    else:
+        # Plain Postgres (Pi): brute force, but only load id + vector.
+        stmt = select(Article.id, Article.embedding).where(
+            Article.status == "analyzed", Article.embedding.isnot(None)
+        )
+        if body.language:
+            stmt = stmt.where(Article.language == body.language)
+        ranked = heapq.nlargest(
+            limit, ((cosine(qvec, emb), aid) for aid, emb in db.execute(stmt))
+        )
 
-    scored = []
-    for a, source_name in rows:
-        if body.language and a.language != body.language:
-            continue
-        sim = cosine(qvec, a.embedding)
-        if sim <= 0:
-            continue
-        scored.append((sim, a, source_name))
-    scored.sort(key=lambda x: -x[0])
-    top = scored[: body.limit]
+    ranked = [(sim, aid) for sim, aid in ranked if sim > 0]
+    by_id = {
+        a.id: (a, name)
+        for a, name in db.execute(
+            select(Article, Source.name)
+            .join(Source, Source.id == Article.source_id)
+            .where(Article.id.in_([aid for _, aid in ranked]))
+        )
+    }
+    top = [(sim, *by_id[aid]) for sim, aid in ranked if aid in by_id]
 
     return {
         "query": q,
