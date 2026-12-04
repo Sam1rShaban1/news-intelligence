@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     ner_poll_interval: int = 2
     ner_zombie_min: int = 5
     ner_max_retries: int = 3
+    # GLiNER2 label prompts and score threshold. Re-run eval/run_ner.py +
+    # eval/eval_ner.py after changing either.
+    ner_labels: str = "person,organization,location,city,country"
+    ner_threshold: float = 0.3
 
     # HTTP
     http_timeout: int = 15

@@ -12,8 +12,9 @@ import re
 # Script-based language detection for MK/SQ/TR/EN
 _RE_CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 # Turkish-specific: ğ, ş, ı (dotless i), İ (capital I with dot) — not found in
-# Western European langs
-_RE_TURKISH = re.compile(r"[ğışĞIŞ]")
+# Western European langs. NB: must be U+0130 "İ", never ASCII "I" (an ASCII I here
+# once tagged every headline containing a capital I as Turkish).
+_RE_TURKISH = re.compile("[ğışĞİŞ]")
 _RE_ALBANIAN = re.compile(r"[ëË]")
 # Extracted content can carry HTML; strip tags so they don't pollute detection.
 _RE_TAG = re.compile(r"<[^>]+>")

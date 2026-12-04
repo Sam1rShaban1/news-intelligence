@@ -40,3 +40,13 @@ def test_turkish_latin_without_special_chars():
         "reformlarin konusuldugu bir toplanti yapildi ve yeni kararlar alindi."
     )
     assert detect_language(text) == "tr"
+
+
+def test_capital_ascii_i_is_not_turkish():
+    # Regression: the Turkish cue class used to contain ASCII "I".
+    assert detect_language("Iran and the IMF: what it means for the Balkans") == "en"
+    assert detect_language("In Skopje, the government announced new measures") == "en"
+
+
+def test_dotted_capital_i_is_turkish():
+    assert detect_language("İstanbul'da yeni bir dönem") == "tr"

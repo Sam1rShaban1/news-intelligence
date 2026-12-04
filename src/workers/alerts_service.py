@@ -8,14 +8,20 @@ rule it looks at articles analyzed since the rule was last checked and creates a
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from config.settings import settings
 from src.db.models.alert import Alert, AlertRule
 from src.db.models.article import Article
 from src.db.models.entity import Entity
 from src.db.session import SessionLocal
-from src.workers.lifecycle import WorkerConfig, install_signal_handlers, is_shutdown_requested
+from src.nlp.normalize import normalize_text
+from src.workers.lifecycle import (
+    WorkerConfig,
+    install_signal_handlers,
+    is_shutdown_requested,
+    wait_for_shutdown,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +48,21 @@ def _match_subquery(rule: AlertRule, since: datetime | None):
         )
     terms = [t.strip() for t in (rule.query or "").replace(",", " ").split() if t.strip()]
     if terms:
-        cols = []
-        if rule.match_in in ("title", "both"):
-            cols.append(Article.title)
-        if rule.match_in in ("content", "both"):
-            cols.append(Article.content)
-        if cols:
-            conds = [c.ilike(f"%{t}%") for t in terms for c in cols]
+        conds = []
+        for t in terms:
+            norm = normalize_text(t)
+            if not norm:
+                continue
+            if rule.match_in in ("content", "both"):
+                # search_vector covers title + body, transliterated + folded, so a
+                # Latin keyword matches Cyrillic articles and only whole words
+                # match ("iran" no longer hits "tirana").
+                conds.append(
+                    Article.search_vector.op("@@")(func.plainto_tsquery("simple", norm))
+                )
+            if rule.match_in in ("title", "both"):
+                conds.append(Article.title.ilike(f"%{t}%"))
+        if conds:
             q = q.where(or_(*conds))
     return q
 
@@ -134,9 +148,7 @@ def run_alerts_worker_loop(config: WorkerConfig | None = None) -> None:
                 logger.info("Alerts cycle: %d new alert(s)", n)
         except Exception as e:
             logger.error("Alerts cycle error: %s", e, exc_info=True)
-        for _ in range(config.poll_interval):
-            if is_shutdown_requested():
-                break
+        wait_for_shutdown(config.poll_interval)
     logger.info("Alerts worker stopped")
 
 

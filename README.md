@@ -152,7 +152,7 @@ new → fetched → extracted → sentiment_done → analyzed
 - **Sentiment:** `onnxruntime` + a pre-exported **int8 XLM-RoBERTa** ONNX model
   (`onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`, ~279 MB) + `tokenizers`;
   VADER (`vaderSentiment`) as a lexicon fallback.
-- **Article extraction:** `newspaper4k` (with `lxml`, `feedparser` for discovery).
+- **Article extraction:** `trafilatura` (primary), `newspaper4k` and a BeautifulSoup fallback, from a single SSRF-guarded fetch; `feedparser` for discovery.
 - **Scheduling:** `apscheduler` (inside the worker).
 
 > **GLiNER2 constraint:** its `extract_entities(text, labels, threshold)` accepts a
@@ -184,8 +184,8 @@ the full attribution.
 
 - **Backend:** ONNX Runtime (MIT), FastAPI / Uvicorn / Pydantic (MIT), SQLAlchemy +
   Alembic (MIT), `newspaper4k` (MIT), `feedparser` (BSD), APScheduler (MIT),
-  `pgvector` (PostgreSQL License), `psycopg2` (LGPL-3.0 with linking exception),
-  `beautifulsoup4` (MIT), `lxml` (BSD-3-Clause), `nltk` (Apache-2.0),
+  `pgvector` (PostgreSQL License), `fastembed` (Apache-2.0), `psycopg2` (LGPL-3.0 with linking exception),
+  `beautifulsoup4` (MIT), `lxml` (BSD-3-Clause), `trafilatura` (Apache-2.0),
   `reportlab` (BSD-3-Clause), `tokenizers` (Apache-2.0), `langid` (BSD-3-Clause).
 - **Frontend:** React / React DOM / Vite / Tailwind CSS (MIT), `d3-force` / `d3-zoom`
   / `d3-selection` (BSD-3-Clause), `louvain` / js-louvain (MIT).
@@ -708,7 +708,7 @@ docker compose exec postgres psql -U news -d news_intelligence \
 | Sentiment all `neutral` for MK/SQ/TR | Expected with the lexicon fallback; switch to `NEWS_SENTIMENT_MODEL=transformer`. |
 | NER finds little | GLiNER2 recall varies by language; the graph still builds from whatever is extracted. |
 | Frontend graph / stories empty | Run the full smoke (`NEWS_SMOKE_NER=1`) or let `ner` process articles first. |
-| Cyrillic search misses | Ensure `search_vector` is populated — re-run `scripts/backfill_search_vector.py` if needed. |
+| Cyrillic search misses | Ensure `search_vector` is populated — re-run `scripts/rescore_articles.py --only search` if needed. |
 | `pg_isready` healthcheck fails | Postgres not healthy yet / wrong password in `NEWS_DATABASE_URL`. |
 
 ---
@@ -735,5 +735,5 @@ docker compose exec postgres psql -U news -d news_intelligence \
 ├── requirements/             # pinned lockfiles (base.lock, vps.lock) + .in sources
 ├── .github/                  # CI, release, docker-publish, PR/issue templates
 ├── ROADMAP.md                # planned work and out-of-scope items
-└── scripts/                   # seed_sources.py, backfill_search_vector.py, merge_entities.py
+└── scripts/                   # seed_sources.py, rescore_articles.py, merge_entities.py
 ```

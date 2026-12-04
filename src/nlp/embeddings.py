@@ -1,26 +1,35 @@
 """Text embeddings for semantic (nearest-neighbour) search.
 
-On the VPS tier a real multilingual model is used (fastembed / sentence-transformers,
-downloads its weights on first use, mirroring the NER model). When neither library is
-installed (e.g. the Pi build, or tests), a deterministic character/word-hashing encoder
-produces real 384-dim unit vectors so the semantic-search pipeline still works end to
-end — it just uses a weaker signal. Swap the encoder via `get_embedder()`.
+VPS tier: fastembed (ONNX, no PyTorch) running
+`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, a 384-dim model
+covering mk / sq / tr / en (50+ languages); weights download on first use into
+the HF cache. Without fastembed (Pi build, tests) a deterministic hashing encoder
+produces 384-dim unit vectors so the pipeline still works end to end, with a
+much weaker signal.
+
+The embedder is a process-wide singleton: loading the model per request / per
+worker cycle was the dominant cost of semantic search.
 """
 
 import hashlib
 import logging
 import math
 import re
+import threading
 
 logger = logging.getLogger(__name__)
 
 EMBED_DIM = 384
+FASTEMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+# The model's context is 128 word-pieces; more text only costs tokenization time.
+MAX_EMBED_CHARS = 1500
 
 
 class _HashingEmbedder:
     """Deterministic, dependency-free multilingual-ish encoder (baseline)."""
 
     dim = EMBED_DIM
+    name = "hashing"
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._embed(t) for t in texts]
@@ -42,6 +51,7 @@ class _HashingEmbedder:
 
 class _FastEmbed:
     dim = EMBED_DIM
+    name = FASTEMBED_MODEL
 
     def __init__(self, model) -> None:
         self.model = model
@@ -49,43 +59,35 @@ class _FastEmbed:
     def embed(self, texts: list[str]) -> list[list[float]]:
         import numpy as np
 
-        out = self.model.encode(texts)
-        return [list(map(float, v)) for v in np.asarray(out)]
+        out = []
+        for v in self.model.embed([t[:MAX_EMBED_CHARS] for t in texts], batch_size=32):
+            v = np.asarray(v, dtype=np.float32)
+            n = float(np.linalg.norm(v)) or 1.0
+            out.append([float(x) for x in v / n])
+        return out
 
 
-class _SentenceTransformer:
-    dim = EMBED_DIM
-
-    def __init__(self, model) -> None:
-        self.model = model
-
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        import numpy as np
-
-        out = self.model.encode(texts, normalize_embeddings=True)
-        return [list(map(float, v)) for v in np.asarray(out)]
+_embedder = None
+_lock = threading.Lock()
 
 
 def get_embedder():
-    """Return the best available embedder (real model preferred, hashing fallback)."""
-    try:
-        from fastembed import SentenceEmbedding
+    """Return the shared embedder (real model preferred, hashing fallback)."""
+    global _embedder
+    if _embedder is not None:
+        return _embedder
+    with _lock:
+        if _embedder is not None:
+            return _embedder
+        try:
+            from fastembed import TextEmbedding
 
-        logger.info("Using fastembed for article embeddings")
-        return _FastEmbed(SentenceEmbedding(model_name="intfloat/multilingual-e5-small"))
-    except Exception as e:  # pragma: no cover - depends on installed extras
-        logger.debug("fastembed unavailable: %s", e)
-    try:
-        from sentence_transformers import SentenceTransformer
-
-        logger.info("Using sentence-transformers for article embeddings")
-        return _SentenceTransformer(
-            SentenceTransformer("intfloat/multilingual-e5-small")
-        )
-    except Exception as e:  # pragma: no cover - depends on installed extras
-        logger.debug("sentence-transformers unavailable: %s", e)
-    logger.info("Using deterministic hashing embedder (no ML extras installed)")
-    return _HashingEmbedder()
+            _embedder = _FastEmbed(TextEmbedding(model_name=FASTEMBED_MODEL))
+            logger.info("Using fastembed %s for article embeddings", FASTEMBED_MODEL)
+        except Exception as e:  # pragma: no cover - depends on installed extras
+            logger.info("fastembed unavailable (%s); using hashing embedder", e)
+            _embedder = _HashingEmbedder()
+    return _embedder
 
 
 def cosine(a: list[float], b: list[float]) -> float:

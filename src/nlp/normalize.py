@@ -34,38 +34,33 @@ _SPECIAL_FOLD = {
     "â": "a", "Â": "a", "î": "i", "Î": "i", "ș": "s", "Ș": "s", "ț": "t", "Ț": "t",
 }
 
+def _fold(text: str) -> str:
+    """Transliterate MK Cyrillic, fold TR/SQ letters + diacritics, lowercase."""
+    s = "".join(_MK_CYRILLIC_TO_LATIN.get(ch, ch) for ch in text.strip())
+    s = "".join(_SPECIAL_FOLD.get(ch, ch) for ch in s)
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return s.lower()
+
+
+_NON_ALPHA = re.compile(r"[^a-z\s]")
+_NON_ALNUM = re.compile(r"[^a-z0-9\s]")
+
+
 def normalize_entity(text: str, label: str | None = None) -> str:
     """Return a canonical lowercase key for an entity surface form.
 
     Handles cross-script normalization (Macedonian Cyrillic -> Latin, Turkish /
-    Albanian diacritic folding) and lowercasing. Remaining surface-form variants
-    of the same real-world entity (inflections like shkup/shkupi, near-spelling
-    like macedonia/maqedonia) are unified by fuzzy resolution in the graph
-    layer (src/nlp/graph.py), not by a hardcoded alias list.
+    Albanian diacritic folding) and lowercasing, then deletes digits/punctuation
+    ("skopje12" -> "skopje", "north-macedonia" -> "northmacedonia"). These keys
+    are persisted as `entity_nodes.canonical_text`: changing this function
+    splits existing nodes, so treat it as a data migration. Remaining
+    variants (shkup/shkupi, macedonia/maqedonia) are merged explicitly by
+    scripts/merge_entities.py and the Wikidata merge, not here.
     """
     if not text:
         return ""
-    s = text.strip()
-
-    # 1. Transliterate Macedonian Cyrillic -> Latin
-    s = "".join(_MK_CYRILLIC_TO_LATIN.get(ch, ch) for ch in s)
-
-    # 2. Fold Turkish / Albanian special characters -> ASCII
-    s = "".join(_SPECIAL_FOLD.get(ch, ch) for ch in s)
-
-    # 3. Unicode compatibility decomposition, strip combining marks (diacritics)
-    s = unicodedata.normalize("NFKD", s)
-    s = "".join(ch for ch in s if not unicodedata.combining(ch))
-
-    # 4. Lowercase + collapse internal whitespace
-    s = " ".join(s.lower().split())
-
-    # 5. Drop digits / punctuation (e.g. "skopje12" -> "skopje",
-    #    "north-macedonia" -> "north macedonia"); keep letters + spaces.
-    s = re.sub(r"[^a-z\s]", "", s)
-    s = " ".join(s.split())
-
-    return s
+    return " ".join(_NON_ALPHA.sub("", " ".join(_fold(text).split())).split())
 
 
 # Common inflectional suffixes (Albanian, Macedonian, Slavic, Turkish-ish) used to
@@ -112,12 +107,13 @@ def entity_similarity(a: str, b: str) -> float:
 
 
 def normalize_text(text: str) -> str:
-    """Normalize free text for lexical matching: transliterate Macedonian
-    Cyrillic to Latin, fold Turkish/Albanian diacritics to ASCII, lowercase
-    and collapse whitespace. Used so curated lexicons (authored in Latin) can
-    match original Cyrillic/diacritic text without a translation model.
+    """Normalize free text for lexical matching (search vectors, lexicons,
+    relation cues): same folding as `normalize_entity` but digits are kept, so
+    queries like "2026", "g7" or "covid 19" still match.
     """
-    return normalize_entity(text) if text else ""
+    if not text:
+        return ""
+    return " ".join(_NON_ALNUM.sub(" ", _fold(text)).split())
 
 
 def normalize_entities(

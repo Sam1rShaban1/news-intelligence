@@ -22,11 +22,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml requirements/base.lock /tmp/
 RUN pip install --no-cache-dir -r /tmp/base.lock
 
-# Pre-download the NLTK corpora newspaper4k uses for richer author/keyword
-# extraction. Best-effort: a transient download failure must not break the
-# build — newspaper4k degrades gracefully without them.
-RUN python -m nltk.downloader -d /usr/share/nltk_data punkt punkt_tab averaged_perceptron_tagger || true
-ENV NLTK_DATA=/usr/share/nltk_data
 
 COPY . .
 
@@ -36,7 +31,7 @@ COPY . .
 # pipeline on a Pi 4B without ONNX or pgvector.
 FROM base AS pi
 # Run as a non-root user in the final image.
-RUN useradd -m -u 10001 -s /usr/sbin/nologin app && chmod -R a+rX /usr/share/nltk_data
+RUN useradd -m -u 10001 -s /usr/sbin/nologin app
 USER app
 
 # ---- vps: full tier (default build target) ----
@@ -61,5 +56,5 @@ RUN mkdir -p /app/models && \
     chmod -R a+rX /app/models
 
 # Run as a non-root user in the final image.
-RUN useradd -m -u 10001 -s /usr/sbin/nologin app && chmod -R a+rX /usr/share/nltk_data
+RUN useradd -m -u 10001 -s /usr/sbin/nologin app
 USER app

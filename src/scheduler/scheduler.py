@@ -7,7 +7,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from config.settings import settings
 from src.workers.fetch import run_fetch_cycle
-from src.workers.lifecycle import WorkerConfig, is_shutdown_requested
+from src.workers.lifecycle import WorkerConfig, wait_for_shutdown
 from src.workers.link_wikidata import run_link_wikidata
 from src.workers.merge_wikidata import run_merge_wikidata
 
@@ -60,12 +60,16 @@ def run_scheduler(config: WorkerConfig | None = None) -> None:
         trigger=IntervalTrigger(minutes=settings.scan_interval_minutes),
         id="periodic_fetch",
         replace_existing=True,
+        max_instances=1,
+        coalesce=True,
     )
     scheduler.add_job(
         _scheduled_link,
         trigger=IntervalTrigger(minutes=30),
         id="periodic_wikidata_link",
         replace_existing=True,
+        max_instances=1,
+        coalesce=True,
     )
     scheduler.start()
     logger.info(
@@ -73,9 +77,7 @@ def run_scheduler(config: WorkerConfig | None = None) -> None:
         settings.scan_interval_minutes,
     )
 
-    # Block until shutdown
-    while not is_shutdown_requested():
-        pass
+    wait_for_shutdown()
 
     scheduler.shutdown(wait=False)
     logger.info("Scheduler stopped")

@@ -38,3 +38,33 @@ def install_signal_handlers() -> None:
 
 def is_shutdown_requested() -> bool:
     return shutdown_event.is_set()
+
+
+def wait_for_shutdown(seconds: float | None = None) -> bool:
+    """Sleep up to `seconds` (forever if None), waking immediately on shutdown.
+
+    Returns True if shutdown was requested. Use this instead of polling
+    `is_shutdown_requested()` in a loop, which spins a CPU core.
+    """
+    return shutdown_event.wait(seconds)
+
+
+def run_loop(name: str, cycle, poll_interval: float) -> None:
+    """Run `cycle()` until shutdown.
+
+    `cycle` returns the amount of work done. When it did work, the next cycle
+    starts immediately (drain the backlog); when idle, sleep `poll_interval`
+    seconds (interruptible by shutdown). Exceptions are logged and backed off.
+    """
+    logger.info("%s started, polling every %ss when idle", name, poll_interval)
+    while not is_shutdown_requested():
+        try:
+            done = cycle()
+        except Exception as e:  # keep the worker alive; DB blips etc.
+            logger.error("%s cycle error: %s", name, e, exc_info=True)
+            done = 0
+        if done:
+            logger.info("%s cycle: %d processed", name, done)
+        else:
+            wait_for_shutdown(poll_interval)
+    logger.info("%s stopped", name)

@@ -13,7 +13,7 @@ anyio==4.14.2
     #   httpx
     #   starlette
     #   watchfiles
-apscheduler==3.10.4
+apscheduler==3.11.3
     # via -r requirements/base.in
 beautifulsoup4==4.15.0
     # via
@@ -26,19 +26,25 @@ certifi==2026.7.22
     #   httpcore
     #   httpx
     #   requests
-charset-normalizer==3.5.1
+    #   trafilatura
+charset-normalizer==3.5.3
     # via
+    #   htmldate
     #   reportlab
     #   requests
+    #   trafilatura
 click==8.4.2
     # via
     #   huggingface-hub
-    #   nltk
     #   uvicorn
-defusedxml==0.7.1
-    # via nltk
+courlan==1.5.0
+    # via trafilatura
+dateparser==1.5.1
+    # via htmldate
 fastapi==0.141.1
     # via -r requirements/base.in
+fastembed==0.9.1
+    # via -r requirements/vps.in
 feedparser==6.0.14
     # via
     #   -r requirements/base.in
@@ -63,6 +69,8 @@ h11==0.16.0
     #   uvicorn
 hf-xet==1.6.0
     # via huggingface-hub
+htmldate==1.11.0
+    # via trafilatura
 httpcore==1.0.9
     # via httpx
 httptools==0.8.0
@@ -73,6 +81,7 @@ httpx==0.28.1
     #   huggingface-hub
 huggingface-hub==1.28.0
     # via
+    #   fastembed
     #   gliner2-onnx
     #   tokenizers
     #   transformers
@@ -82,15 +91,17 @@ idna==3.19
     #   httpx
     #   requests
     #   tldextract
-joblib==1.5.3
-    # via nltk
 langid==1.1.6
     # via -r requirements/base.in
-lxml==6.1.2
+loguru==0.7.3
+    # via fastembed
+lxml==6.2.1
     # via
     #   -r requirements/base.in
+    #   htmldate
     #   lxml-html-clean
     #   newspaper4k
+    #   trafilatura
 lxml-html-clean==0.4.5
     # via lxml
 mako==1.4.1
@@ -101,12 +112,13 @@ markupsafe==3.0.3
     # via mako
 mdurl==0.1.2
     # via markdown-it-py
+mmh3==5.3.2
+    # via fastembed
 newspaper4k==0.9.6
-    # via -r requirements/base.in
-nltk==3.10.3
     # via -r requirements/base.in
 numpy==2.5.2
     # via
+    #   fastembed
     #   gliner2-onnx
     #   langid
     #   onnxruntime
@@ -114,6 +126,7 @@ numpy==2.5.2
 onnxruntime==1.29.0
     # via
     #   -r requirements/vps.in
+    #   fastembed
     #   gliner2-onnx
 packaging==26.3
     # via
@@ -124,12 +137,15 @@ pgvector==0.5.0
     # via -r requirements/vps.in
 pillow==12.3.0
     # via
+    #   fastembed
     #   newspaper4k
     #   reportlab
 protobuf==7.36.0
     # via onnxruntime
 psycopg2-binary==2.9.12
     # via -r requirements/base.in
+py-rust-stemmers==0.1.8
+    # via fastembed
 pydantic==2.13.4
     # via
     #   fastapi
@@ -141,13 +157,16 @@ pydantic-settings==2.15.0
 pygments==2.21.0
     # via rich
 python-dateutil==2.9.0.post0
-    # via newspaper4k
+    # via
+    #   dateparser
+    #   htmldate
+    #   newspaper4k
 python-dotenv==1.2.3
     # via
     #   pydantic-settings
     #   uvicorn
 pytz==2026.3.post1
-    # via apscheduler
+    # via dateparser
 pyyaml==6.0.3
     # via
     #   -r requirements/base.in
@@ -157,12 +176,13 @@ pyyaml==6.0.3
     #   uvicorn
 regex==2026.7.19
     # via
-    #   nltk
+    #   dateparser
     #   transformers
 reportlab==5.0.1
     # via -r requirements/vps.in
 requests==2.34.2
     # via
+    #   fastembed
     #   newspaper4k
     #   requests-file
     #   tldextract
@@ -176,9 +196,7 @@ safetensors==0.8.0
 shellingham==1.5.4
     # via typer
 six==1.17.0
-    # via
-    #   apscheduler
-    #   python-dateutil
+    # via python-dateutil
 soupsieve==2.9.2
     # via beautifulsoup4
 sqlalchemy==2.0.52
@@ -192,12 +210,15 @@ tldextract==5.3.2
 tokenizers==0.22.2
     # via
     #   -r requirements/vps.in
+    #   fastembed
     #   transformers
 tqdm==4.70.0
     # via
+    #   fastembed
     #   huggingface-hub
-    #   nltk
     #   transformers
+trafilatura==2.4.0
+    # via -r requirements/base.in
 transformers==5.15.1
     # via gliner2-onnx
 typer==0.27.1
@@ -221,9 +242,15 @@ typing-inspection==0.4.4
     #   pydantic
     #   pydantic-settings
 tzlocal==5.4.4
-    # via apscheduler
-urllib3==2.7.0
-    # via requests
+    # via
+    #   apscheduler
+    #   dateparser
+urllib3==2.8.0
+    # via
+    #   courlan
+    #   htmldate
+    #   requests
+    #   trafilatura
 uvicorn==0.52.4
     # via -r requirements/base.in
 uvloop==0.22.1
