@@ -24,7 +24,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from itertools import combinations
 
-from sqlalchemy import func, literal_column
+from sqlalchemy import func, literal_column, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.db.models.entity import Entity
@@ -95,6 +95,44 @@ def increment_cooccurrence(session, node_ids: list[int]) -> None:
     session.execute(stmt)
 
 
+_RETRACT_NODES = text(
+    "UPDATE entity_nodes n SET mention_count = greatest(n.mention_count - v.c, 0)"
+    " FROM unnest(CAST(:ids AS int[]), CAST(:counts AS int[])) AS v(id, c)"
+    " WHERE n.id = v.id"
+)
+_RETRACT_EDGES = text(
+    "UPDATE entity_edges SET weight = weight - 1"
+    " WHERE node_a_id = ANY(:ids) AND node_b_id = ANY(:ids)"
+)
+_DROP_EMPTY_EDGES = text(
+    "DELETE FROM entity_edges"
+    " WHERE weight <= 0 AND node_a_id = ANY(:ids) AND node_b_id = ANY(:ids)"
+)
+
+
+def retract_article_graph(session, article_id: int) -> None:
+    """Undo an article's previous contribution to node counts and edge weights.
+
+    Makes `build_article_graph` idempotent: re-running NER on an article (manual
+    re-run, or a zombie reclaim that raced the original worker) replaces its
+    contribution instead of adding to it. Mentions are the source of truth for
+    what the article contributed: each mention row added 1 to its node's
+    `mention_count`, and the article's distinct node set added 1 to each edge.
+    """
+    per_node: dict[int, int] = defaultdict(int)
+    for (node_id,) in session.execute(
+        select(Entity.node_id).where(Entity.article_id == article_id, Entity.node_id.isnot(None))
+    ):
+        per_node[node_id] += 1
+    if not per_node:
+        return
+    ids = sorted(per_node)
+    session.execute(_RETRACT_NODES, {"ids": ids, "counts": [per_node[i] for i in ids]})
+    if len(ids) > 1:
+        session.execute(_RETRACT_EDGES, {"ids": ids})
+        session.execute(_DROP_EMPTY_EDGES, {"ids": ids})
+
+
 def build_article_graph(
     session, article_id: int, raw_entities: list[dict]
 ) -> dict[NodeKey, int]:
@@ -102,14 +140,15 @@ def build_article_graph(
     Resolve `raw_entities` (list of {text, label, start, end, confidence})
     into canonical nodes + mentions, then build co-occurrence edges.
 
-    Existing mentions for the article are cleared first so re-runs are idempotent
-    at the mention level (edge weights may still grow on a failure-retry).
+    Re-runs are idempotent: the article's previous contribution (mention rows,
+    node counts, edge weights) is retracted before the new one is written.
 
     Returns {(canonical_text, label): node_id} for the article's nodes, which
     `build_relationships` reuses instead of looking each node up again.
     """
     now = datetime.now(timezone.utc)
 
+    retract_article_graph(session, article_id)
     session.execute(Entity.__table__.delete().where(Entity.article_id == article_id))
 
     # One mention row per (raw text, label) — the table's unique key. Keep the
