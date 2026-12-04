@@ -17,9 +17,9 @@ beautifulsoup4==4.15.0
     # via
     #   -r requirements/base.in
     #   newspaper4k
-brotli==1.2.0
+brotli==1.2.1
     # via newspaper4k
-certifi==2026.7.22
+certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
@@ -44,7 +44,7 @@ feedparser==6.0.14
     #   newspaper4k
 feedparser-sgmllib==2.1.0
     # via feedparser
-filelock==3.32.3
+filelock==4.3.2
     # via tldextract
 greenlet==3.5.5
     # via sqlalchemy
@@ -75,7 +75,7 @@ lxml==6.2.1
     #   lxml-html-clean
     #   newspaper4k
     #   trafilatura
-lxml-html-clean==0.4.5
+lxml-html-clean==0.4.7
     # via lxml
 mako==1.4.1
     # via alembic
@@ -85,7 +85,7 @@ newspaper4k==0.9.6
     # via -r requirements/base.in
 numpy==2.5.2
     # via langid
-pillow==12.3.0
+pillow==13.0.0
     # via newspaper4k
 psycopg2-binary==2.9.12
     # via -r requirements/base.in
@@ -125,7 +125,7 @@ requests-file==3.0.1
     # via tldextract
 six==1.17.0
     # via python-dateutil
-soupsieve==2.9.2
+soupsieve==4.1.4
     # via beautifulsoup4
 sqlalchemy==2.0.52
     # via
