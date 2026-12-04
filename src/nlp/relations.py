@@ -13,12 +13,13 @@ import logging
 import re
 from itertools import combinations
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.db.models.entity_node import EntityNode
 from src.db.models.relationship import Relationship
 from src.nlp.normalize import normalize_entity, normalize_text
+from src.nlp.sentences import sentence_spans, split_sentences  # noqa: F401 (re-export)
 
 logger = logging.getLogger(__name__)
 
@@ -117,14 +118,6 @@ _SORTED_PHRASES = sorted(RELATION_LEXICON.keys(), key=len, reverse=True)
 _PHRASE_RE = re.compile("|".join(re.escape(p) for p in _SORTED_PHRASES), re.IGNORECASE)
 
 
-def split_sentences(text: str) -> list[str]:
-    """Cheap sentence segmentation (no model)."""
-    if not text:
-        return []
-    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
-    return [p.strip() for p in parts if p and p.strip()]
-
-
 def detect_predicate(between_text: str) -> str | None:
     """Return a normalized predicate if a cue phrase is found, else None.
 
@@ -138,16 +131,13 @@ def detect_predicate(between_text: str) -> str | None:
     return RELATION_LEXICON[m.group(0).lower()]
 
 
-def _node_id(session, canonical: str, label: str) -> int | None:
-    node = session.execute(
-        select(EntityNode.id).where(
-            EntityNode.canonical_text == canonical, EntityNode.label == label
-        )
-    ).scalar()
-    return node
-
-
-def build_relationships(session, article_id: int, raw_entities: list[dict], text: str) -> int:
+def build_relationships(
+    session,
+    article_id: int,
+    raw_entities: list[dict],
+    text: str,
+    node_map: dict[tuple[str, str], int] | None = None,
+) -> int:
     """
     Extract typed triples from `raw_entities` using sentence context.
 
@@ -155,67 +145,75 @@ def build_relationships(session, article_id: int, raw_entities: list[dict], text
     relation cue phrase appears between the two entities, a `Relationship` row
     is stored (subject = earlier entity, object = later entity).
 
-    Returns the number of typed triples created.
+    `node_map` is the {(canonical, label): node_id} returned by
+    `build_article_graph`; when omitted, nodes are looked up in one query.
+
+    Returns the number of distinct typed triples found.
     """
-    # Map each raw entity to (node_id, start, end, confidence) using the nodes
-    # already created by build_article_graph.
-    mentions = []
+    keyed = []
     for ent in raw_entities:
         t = (ent.get("text") or "").strip()
+        if not t or ent.get("start") is None:
+            continue
         label = (ent.get("label") or "MISC").upper()
-        if not t:
-            continue
-        canonical = normalize_entity(t, label)
-        nid = _node_id(session, canonical, label)
-        if not nid:
-            continue
-        mentions.append(
+        keyed.append(((normalize_entity(t, label)[:500], label), ent))
+
+    if node_map is None:
+        node_map = _lookup_nodes(session, {k for k, _ in keyed})
+
+    mentions = sorted(
+        (
             {
-                "node_id": nid,
-                "start": ent.get("start"),
-                "end": ent.get("end"),
+                "node_id": node_map[key],
+                "start": ent["start"],
+                "end": ent.get("end") if ent.get("end") is not None else ent["start"],
                 "conf": ent.get("confidence") or 0.0,
             }
-        )
+            for key, ent in keyed
+            if key in node_map
+        ),
+        key=lambda m: m["start"],
+    )
 
-    sentences = split_sentences(text)
-    created = 0
-
-    for sent in sentences:
-        s_start = text.find(sent)
-        if s_start < 0:
-            s_start = 0
-        s_end = s_start + len(sent)
-
-        in_sent = [
-            m for m in mentions if m["start"] is not None and s_start <= m["start"] < s_end
-        ]
-        in_sent.sort(key=lambda m: m["start"] or 0)
-
+    triples: dict[tuple[int, int, str], float] = {}
+    for s_start, s_end, _ in sentence_spans(text):
+        in_sent = [m for m in mentions if s_start <= m["start"] < s_end]
         for a, b in combinations(in_sent, 2):
-            a_end = a["end"] if a["end"] is not None else (a["start"] or 0)
-            b_start = b["start"] if b["start"] is not None else 0
-            if b_start < a_end:
-                continue  # overlapping/unordered spans
-            between = text[a_end:b_start]
-            predicate = detect_predicate(between)
+            if b["start"] < a["end"] or a["node_id"] == b["node_id"]:
+                continue  # overlapping spans / self-relation
+            predicate = detect_predicate(text[a["end"] : b["start"]])
             if not predicate:
                 continue
-
+            key = (a["node_id"], b["node_id"], predicate)
             conf = round(min(a["conf"], b["conf"], 1.0) * 0.8, 3)
-            stmt = pg_insert(Relationship).values(
-                subject_node_id=a["node_id"],
-                object_node_id=b["node_id"],
-                predicate=predicate,
-                article_id=article_id,
-                confidence=conf,
-                method="keyword",
-            )
-            stmt = stmt.on_conflict_do_nothing(
-                index_elements=["subject_node_id", "object_node_id", "predicate", "article_id"]
-            )
-            session.execute(stmt)
-            created += 1
+            triples[key] = max(conf, triples.get(key, 0.0))
 
-    session.flush()
-    return created
+    if triples:
+        stmt = pg_insert(Relationship).values(
+            [
+                {
+                    "subject_node_id": s,
+                    "object_node_id": o,
+                    "predicate": p,
+                    "article_id": article_id,
+                    "confidence": c,
+                    "method": "keyword",
+                }
+                for (s, o, p), c in sorted(triples.items())
+            ]
+        ).on_conflict_do_nothing(
+            index_elements=["subject_node_id", "object_node_id", "predicate", "article_id"]
+        )
+        session.execute(stmt)
+    return len(triples)
+
+
+def _lookup_nodes(session, keys: set[tuple[str, str]]) -> dict[tuple[str, str], int]:
+    if not keys:
+        return {}
+    rows = session.execute(
+        select(EntityNode.id, EntityNode.canonical_text, EntityNode.label).where(
+            tuple_(EntityNode.canonical_text, EntityNode.label).in_(list(keys))
+        )
+    ).all()
+    return {(r.canonical_text, r.label): r.id for r in rows}

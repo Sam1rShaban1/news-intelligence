@@ -43,7 +43,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Run NER model over sampled articles (REQ-1.10).")
     ap.add_argument("--in", dest="inp", default="eval/articles.jsonl")
     ap.add_argument("--out", default="eval/predictions.jsonl")
-    ap.add_argument("--threshold", type=float, default=0.3, help="GLiNER threshold")
+    ap.add_argument("--threshold", type=float, default=None, help="GLiNER threshold (default: NEWS_NER_THRESHOLD)")
     ap.add_argument("--labels", nargs="*", default=None, help="Override label list")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
@@ -60,11 +60,16 @@ def main() -> int:
     try:
         from src.nlp.ner import DEFAULT_LABELS, extract_entities  # noqa: WPS433
 
+        from config.settings import settings
+
         labels = args.labels or DEFAULT_LABELS
+        if args.threshold is None:
+            args.threshold = settings.ner_threshold
         print(f"Using labels={labels} threshold={args.threshold}")
     except Exception as e:
         print(f"NER import failed ({e}); emitting empty predictions.", file=sys.stderr)
         labels = args.labels or ["person", "organization", "location"]
+        args.threshold = 0.3 if args.threshold is None else args.threshold
 
         def extract_entities(text, labels=None, threshold=0.3):  # type: ignore[no-redef]
             return []

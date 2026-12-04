@@ -2,25 +2,10 @@
 
 import logging
 
-import transformers
-
 from config.settings import settings
+from src.nlp.sentences import sentence_spans
 
 logger = logging.getLogger(__name__)
-
-# gliner2_onnx loads its tokenizer via transformers.AutoTokenizer.from_pretrained
-# without fix_mistral_regex, which emits a warning for the underlying Mistral
-# tokenizer and can mis-tokenize. Patch it once (idempotent) so the flag is set.
-_orig_tokenizer_from_pretrained = getattr(transformers.AutoTokenizer, "_news_intel_orig", None)
-if _orig_tokenizer_from_pretrained is None:
-    _orig_tokenizer_from_pretrained = transformers.AutoTokenizer.from_pretrained
-    transformers.AutoTokenizer._news_intel_orig = _orig_tokenizer_from_pretrained
-
-    def _tokenizer_from_pretrained(pretrained_model_name_or_path, *args, **kwargs):
-        kwargs.setdefault("fix_mistral_regex", True)
-        return _orig_tokenizer_from_pretrained(pretrained_model_name_or_path, *args, **kwargs)
-
-    transformers.AutoTokenizer.from_pretrained = _tokenizer_from_pretrained
 
 # GLiNER label mapping — map model labels to our standard labels
 LABEL_MAP = {
@@ -42,7 +27,12 @@ LABEL_MAP = {
 }
 
 # Labels to ask GLiNER to detect
-DEFAULT_LABELS = ["person", "organization", "location", "city", "country", "event"]
+# `event` was dropped: it produced only false positives in the eval
+# (65 FP / 0 TP, eval/table1.csv). `city` / `country` still map to LOC.
+# Override with NEWS_NER_LABELS (comma-separated).
+DEFAULT_LABELS = [
+    lbl.strip() for lbl in settings.ner_labels.split(",") if lbl.strip()
+]
 
 _model = None
 
@@ -95,6 +85,25 @@ def _verify_model_sha(model_dir: str) -> None:
     )
 
 
+def _patch_tokenizer_loader() -> None:
+    """gliner2_onnx loads its tokenizer via transformers.AutoTokenizer.from_pretrained
+    without fix_mistral_regex, which emits a warning for the underlying tokenizer and
+    can mis-tokenize. Patch it once (idempotent) so the flag is set. Done lazily so
+    this module imports without `transformers` (Pi image, CI)."""
+    import transformers
+
+    if getattr(transformers.AutoTokenizer, "_news_intel_orig", None) is not None:
+        return
+    orig = transformers.AutoTokenizer.from_pretrained
+    transformers.AutoTokenizer._news_intel_orig = orig
+
+    def _from_pretrained(pretrained_model_name_or_path, *args, **kwargs):
+        kwargs.setdefault("fix_mistral_regex", True)
+        return orig(pretrained_model_name_or_path, *args, **kwargs)
+
+    transformers.AutoTokenizer.from_pretrained = _from_pretrained
+
+
 def _load_model():
     """Lazy-load GLiNER2 ONNX model (heavy, only load once)."""
     global _model
@@ -102,6 +111,7 @@ def _load_model():
         return _model
 
     try:
+        _patch_tokenizer_loader()
         from gliner2_onnx import GLiNER2ONNXRuntime
 
         # Use the library's Hub helper directly — it handles the filtered
@@ -124,12 +134,58 @@ def _load_model():
     return _model
 
 
+# GLiNER2 scores every word span against every label, so cost grows with
+# words x max_width x labels, and quality drops on very long inputs (the encoder
+# was trained on short passages). Feed it sentence-aligned windows instead of
+# one huge string; this also removes the old 5000-char cut that silently dropped
+# every entity in the back half of long articles.
+_CHUNK_CHARS = 1200
+_MAX_CHARS = 30_000  # hard cap per article (very long pages are usually boilerplate)
+_LABEL_PRIORITY = {"PER": 0, "ORG": 1, "LOC": 2, "EVENT": 3, "MISC": 4, "DATE": 5}
+
+
+def _chunks(text: str, size: int = _CHUNK_CHARS) -> list[tuple[int, str]]:
+    """Split into sentence-aligned windows of ~`size` chars as (offset, chunk)."""
+    out: list[tuple[int, str]] = []
+    start = end = None
+    for s_start, s_end, _ in sentence_spans(text):
+        if start is None:
+            start, end = s_start, s_end
+        elif s_end - start > size:
+            out.append((start, text[start:end]))
+            start, end = s_start, s_end
+        else:
+            end = s_end
+    if start is not None:
+        out.append((start, text[start:end]))
+    # A single "sentence" longer than `size` (no punctuation) — hard-split it.
+    final: list[tuple[int, str]] = []
+    for off, chunk in out:
+        for k in range(0, len(chunk), size * 2):
+            final.append((off + k, chunk[k : k + size * 2]))
+    return [(o, c) for o, c in final if c.strip()]
+
+
+def _resolve_overlaps(ents: list[dict]) -> list[dict]:
+    """Keep one label per overlapping span (GLiNER dedupes only within a label,
+    so "Skopje" can come back as both `city` and `location`, or as LOC and ORG).
+    Highest confidence wins; ties go to the more specific label."""
+    ents = sorted(
+        ents, key=lambda e: (-e["confidence"], _LABEL_PRIORITY.get(e["label"], 9))
+    )
+    kept: list[dict] = []
+    for e in ents:
+        if all(e["end"] <= k["start"] or e["start"] >= k["end"] for k in kept):
+            kept.append(e)
+    return sorted(kept, key=lambda e: e["start"])
+
+
 def extract_entities(
-    text: str, labels: list[str] | None = None, threshold: float = 0.3
+    text: str, labels: list[str] | None = None, threshold: float | None = None
 ) -> list[dict]:
     """
     Extract named entities from text.
-    Returns list of dicts: {text, label, start, end, confidence}
+    Returns list of dicts: {text, label, start, end, confidence}; offsets index `text`.
     """
     if not text or not text.strip():
         return []
@@ -139,30 +195,22 @@ def extract_entities(
         return []
 
     labels = labels or DEFAULT_LABELS
+    threshold = settings.ner_threshold if threshold is None else threshold
 
-    try:
-        # GLiNER expects plain text, limit length for performance
-        input_text = text[:5000]
-        predictions = model.extract_entities(input_text, labels, threshold=threshold)
-
-        results = []
+    results: list[dict] = []
+    for offset, chunk in _chunks(text[:_MAX_CHARS]):
+        try:
+            predictions = model.extract_entities(chunk, labels, threshold=threshold)
+        except Exception as e:
+            logger.warning("GLiNER2 extraction failed on a chunk: %s", e)
+            continue
         for ent in predictions:
-            label = LABEL_MAP.get(ent.label.lower(), ent.label.upper())
             results.append({
                 "text": ent.text,
-                "label": label,
-                "start": ent.start,
-                "end": ent.end,
+                "label": LABEL_MAP.get(ent.label.lower(), ent.label.upper()),
+                "start": ent.start + offset,
+                "end": ent.end + offset,
                 "confidence": round(ent.score, 4),
             })
+    return _resolve_overlaps(results)
 
-        return results
-
-    except Exception as e:
-        logger.warning("GLiNER2 extraction failed: %s", e)
-        return []
-
-
-def is_available() -> bool:
-    """Check if GLiNER2 model is loaded."""
-    return _load_model() is not None
