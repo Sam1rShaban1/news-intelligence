@@ -22,7 +22,7 @@ dependencies = [
     "langid>=1.1.6",
     "beautifulsoup4>=4.12",
     "pyyaml>=6.0",
-    "nltk>=3.8",
+    "trafilatura>=2.0",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +36,7 @@ ner = [
 # Vector embeddings (Phase 4, optional). Requires a pgvector-enabled Postgres.
 embeddings = [
     "pgvector>=0.3",
+    "fastembed>=0.5",
 ]
 # Server-side PDF export of articles / stories (Phase 4, optional, vps only).
 pdf = [
