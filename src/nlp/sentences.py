@@ -1,12 +1,23 @@
 """Shared, model-free sentence segmentation with character offsets.
 
 A boundary is sentence punctuation followed by whitespace, or a newline, so
-"U.S." / "6.3" / "skopje.mk" mid-sentence do not split.
+"6.3" / "skopje.mk" never split. A punctuation boundary is ignored when the
+next sentence starts lowercase or the previous one ends in an initialism
+("U.S.", "J."), so "The U.S. sent ..." stays one sentence.
 """
 
 import re
 
 _BOUNDARY = re.compile(r"(?<=[.!?…])\s+|\n+")
+# Previous text ends in single-letter abbreviations: "U.S.", "J.", "e.g."
+_INITIALISM = re.compile(r"(?:^|[\s(])(?:\w\.)+$")
+
+
+def _is_false_boundary(text: str, start: int, end: int) -> bool:
+    if "\n" in text[start:end] or end >= len(text):
+        return False
+    nxt = text[end]
+    return nxt.islower() or bool(_INITIALISM.search(text, max(0, start - 12), start))
 
 
 def sentence_spans(text: str) -> list[tuple[int, int, str]]:
@@ -16,6 +27,8 @@ def sentence_spans(text: str) -> list[tuple[int, int, str]]:
         return out
     pos = 0
     for m in _BOUNDARY.finditer(text):
+        if _is_false_boundary(text, m.start(), m.end()):
+            continue
         _add(text, pos, m.start(), out)
         pos = m.end()
     _add(text, pos, len(text), out)

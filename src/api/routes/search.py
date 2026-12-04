@@ -5,8 +5,9 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import desc, func, literal_column, select, text
+from sqlalchemy import Float, String, bindparam, cast, desc, func, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.types import UserDefinedType
 
 from config.settings import settings
 from src.api.deps import get_db
@@ -17,6 +18,16 @@ from src.db.models.entity_node import EntityNode
 from src.db.models.source import Source
 from src.nlp.embeddings import EMBED_DIM, cosine, get_embedder
 from src.nlp.normalize import normalize_text
+
+
+class _Vector(UserDefinedType):
+    """pgvector `vector(N)` for casts only (the column itself stays float[])."""
+
+    cache_ok = True
+
+    def get_col_spec(self, **kw) -> str:
+        return f"vector({EMBED_DIM})"
+
 
 router = APIRouter(tags=["search"])
 
@@ -183,8 +194,13 @@ def semantic_search(body: SemanticQuery, db: Session = Depends(get_db)) -> dict:
     if _has_pgvector(db):
         # Index-backed ANN (HNSW expression index from migration 015).
         # Must match the index expression exactly for the planner to use HNSW.
-        dist = literal_column(
-            f"(embedding::vector({EMBED_DIM})) <=> CAST(:qvec AS vector({EMBED_DIM}))"
+        # CAST(articles.embedding AS vector(384)) is the same expression tree as
+        # the index's (embedding::vector(384)).
+        qparam = bindparam("qvec", str(list(qvec)), type_=String)
+        dist = (
+            cast(Article.embedding, _Vector())
+            .op("<=>", return_type=Float)(cast(qparam, _Vector()))
+            .self_group()
         )
         stmt = (
             select(Article.id, (1 - dist).label("sim"))
@@ -194,7 +210,7 @@ def semantic_search(body: SemanticQuery, db: Session = Depends(get_db)) -> dict:
         )
         if body.language:
             stmt = stmt.where(Article.language == body.language)
-        ranked = [(r.sim, r.id) for r in db.execute(stmt, {"qvec": str(list(qvec))})]
+        ranked = [(r.sim, r.id) for r in db.execute(stmt)]
     else:
         # Plain Postgres (Pi): brute force, but only load id + vector.
         stmt = select(Article.id, Article.embedding).where(
