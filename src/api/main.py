@@ -38,7 +38,7 @@ def _parse_origins(raw: str) -> List[str]:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="News Intelligence API",
-        version="0.1.0",
+        version="0.1.3",
         description="Self-hosted news analysis platform",
     )
 

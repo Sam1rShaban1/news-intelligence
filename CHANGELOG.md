@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-12-04
+
 Pipeline accuracy + throughput overhaul. **After deploying:** run
 `alembic upgrade head` (migration 015), then
 `docker compose run --rm worker scripts/rescore_articles.py` once.
@@ -51,6 +53,10 @@ Pipeline accuracy + throughput overhaul. **After deploying:** run
   when the extension exists (VPS), lean brute force otherwise (Pi).
 - `/health` now reports the article count per pipeline status, so a stalled
   stage is visible from the endpoint.
+
+### Security
+- Patched pins flagged by pip-audit: brotli 1.2.1, certifi 2026.11.20,
+  filelock 4.3.2, lxml-html-clean 0.4.7, pillow 13.0.0, soupsieve 4.1.4.
 
 ### Removed
 - `src/main.py`, the in-worker fetch loop, `scripts/redetect_language.py` and
@@ -135,3 +141,4 @@ intelligence platform for North Macedonia (MK / SQ / EN / TR).
 
 [0.1.0]: https://github.com/Sam1rShaban1/news-intelligence/releases/tag/v0.1.0
 [0.1.2]: https://github.com/Sam1rShaban1/news-intelligence/releases/tag/v0.1.2
+[0.1.3]: https://github.com/Sam1rShaban1/news-intelligence/releases/tag/v0.1.3
