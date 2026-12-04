@@ -5,6 +5,59 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Pipeline accuracy + throughput overhaul. **After deploying:** run
+`alembic upgrade head` (migration 015), then
+`docker compose run --rm worker scripts/rescore_articles.py` once.
+
+### Fixed
+- **Workers spun a CPU core each.** Idle waits were `while not flag: pass` and
+  "sleep" loops that never slept; the fetch loop re-downloaded every feed
+  back-to-back on top of the scheduler. All waits now block on the shutdown
+  event; feed discovery runs only on the scheduler (`scan_interval_minutes`).
+- **NER replicas could double-process articles.** Claims are now a single
+  `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED) RETURNING` that marks
+  the whole batch in progress atomically (`src/workers/claim.py`).
+- **English/Albanian headlines tagged Turkish.** The Turkish cue regex contained
+  ASCII `I` instead of `İ`; any title with a capital I became `tr`. Detection
+  now also uses the article lead, not just the title.
+- **newspaper4k never ran.** `Article.set_html` does not exist in newspaper4k
+  0.9, so every article silently fell back to the crude BS4 extractor.
+- **Semantic search used a hash, not a model.** The fastembed import named a
+  non-existent class and fastembed was not installed, so all embeddings were
+  the MD5 hashing fallback.
+- `scripts/backfill_search_vector.py` looped forever (no paging cursor).
+- `/health` returned 500 (not 503) when the database was down, because the
+  count queries ran outside the connectivity check.
+
+### Changed
+- Extraction: trafilatura → newspaper4k → BS4, from a single fetch, honouring
+  the response charset; extracted publish dates fill missing feed dates.
+- NER: whole article processed in sentence-aligned ~1.2k-char windows (was a
+  hard 5000-char cut that dropped ~9% of gold entities); overlapping spans
+  resolved to one label; `event` label dropped (0 TP / 65 FP in eval);
+  labels/threshold configurable (`NEWS_NER_LABELS`, `NEWS_NER_THRESHOLD`).
+- Graph writes are set-based: one node upsert, one mention insert, one edge
+  upsert per article (was one query per entity and per entity pair); counters
+  increment in SQL so concurrent replicas do not lose updates.
+- Sentiment: batched padded ONNX inference; title included; score is now
+  `P(pos) − P(neg)` (continuous, so averages are meaningful).
+- Search vectors keep digits (`2026`, `g7`); entity keys are unchanged.
+- Alerts keyword rules match the normalized search vector (cross-script,
+  whole-word) instead of `ILIKE '%term%'`.
+- Embeddings: fastembed `paraphrase-multilingual-MiniLM-L12-v2`, batched,
+  model loaded once per process; semantic search uses a pgvector HNSW index
+  when the extension exists (VPS), lean brute force otherwise (Pi).
+- `/health` now reports the article count per pipeline status, so a stalled
+  stage is visible from the endpoint.
+
+### Removed
+- `src/main.py`, the in-worker fetch loop, `scripts/redetect_language.py` and
+  `scripts/backfill_search_vector.py` (both replaced by
+  `scripts/rescore_articles.py`), unused httpx client, nltk dependency (and its pip-audit exception
+  PYSEC-2026-3740).
+
 ## [0.1.2] — 2026-08-30
 
 Production readiness hardening patch.
