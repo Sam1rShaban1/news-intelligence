@@ -4,9 +4,13 @@ Phase 3c of the knowledge graph. Unlike `entity_edges` (which captures every
 co-occurrence for network viz), `relationships` stores only *typed* triples where
 a relation keyword was detected between two entities in the same sentence
 e.g. "X appointed Y" -> (X, appointed, Y). Lightweight, no extra model — safe
-for the Pi CPU. Predicate detection currently targets English cue phrases; for
-non-English text it gracefully degrades to no typed triple (the co-occurrence
-edge still captures the connection).
+for the Pi CPU. Cue phrases cover en/mk/sq/tr; anything unmatched degrades to
+no typed triple (the co-occurrence edge still captures the connection).
+
+Known limits of a cue-phrase extractor: passive voice reverses subject/object,
+and long-distance or multi-clause structure is not parsed. Explicit negation /
+denial between the entities ("A denied that it acquired B") suppresses the
+triple.
 """
 
 import logging
@@ -73,18 +77,18 @@ RELATION_LEXICON: dict[str, str] = {
     "married": "married",
     # --- Macedonian (transliterated, normalized) ---
     "imenova": "appointed", "izbra": "appointed", "izbran": "appointed",
-    "naznaci": "appointed",
+    "naznachi": "appointed",
     "rakovodi": "leads", "upravuva": "leads", "predvod": "leads",
-    "osnova": "founded", "sozda": "founded", "formira": "founded",
+    "osnova": "founded", "sozdade": "founded", "formira": "founded",
     "se naogja vo": "located_in", "smesten vo": "located_in", "glaven grad na": "located_in",
     "izjavi": "stated", "objavi": "stated", "izreche": "stated",
     "poseduva": "owns", "kupi": "owns",
-    "poddrzhuva": "supports", "podkrepuva": "supports",
+    "poddrzhuva": "supports", "potkrepuva": "supports",
     "kritikuva": "criticized", "napadna": "criticized",
     "se sretna so": "met_with", "razgovara so": "met_with",
-    "potpisa": "signed", "se dogovori": "signed",
+    "potpisha": "signed", "se dogovori": "signed",
     "pobedi": "won", "pobednik": "won",
-    "se vencha": "married", "se ozeni": "married",
+    "se vencha": "married", "se ozheni": "married",
     # --- Albanian (diacritic-folded) ---
     "emeroi": "appointed", "zgjodhi": "appointed", "zgjedhur": "appointed",
     "udheheq": "leads", "drejton": "leads",
@@ -113,9 +117,39 @@ RELATION_LEXICON: dict[str, str] = {
     "evlendi": "married",
 }
 
+# Stems that must match as word prefixes (inflected forms follow); every other
+# phrase must match whole words so "won" does not fire inside "wonder".
+_STEM_PREFIXES = {
+    "predvod", "udheheq", "mbrojt", "mbeshtet", "u marrevesh", "liderlik", "maglup",
+}
+
+
+def _phrase_pattern(p: str) -> str:
+    return re.escape(p) + ("" if p in _STEM_PREFIXES else r"\b")
+
+
 # Longest phrases first so "meeting with" wins over "with".
 _SORTED_PHRASES = sorted(RELATION_LEXICON.keys(), key=len, reverse=True)
-_PHRASE_RE = re.compile("|".join(re.escape(p) for p in _SORTED_PHRASES), re.IGNORECASE)
+_PHRASE_RE = re.compile(
+    r"\b(?:" + "|".join(_phrase_pattern(p) for p in _SORTED_PHRASES) + ")", re.IGNORECASE
+)
+
+# Negation / denial cues, matched on the ORIGINAL (lowercased) text: in
+# normalized form Macedonian "не" and Albanian "në" (= "in") would collide.
+# Turkish verb negation is a suffix (-me/-ma) and is not covered.
+_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no|nor|neither|cannot|denied|denies|deny|denying|refused|"
+    r"refuses|rejected|rejects|dismissed|"
+    r"не|нема|никогаш|негира|негираше|негираат|одби|одбија|демантира|демантираше|"
+    r"nuk|jo|kurrë|kurre|mohoi|mohon|mohuan|hodhi poshtë|"
+    r"değil|degil|yalanladı|yalanladi|reddetti|inkar)\b"
+    r"|n['’]t\b|\bs['’]",
+    re.IGNORECASE,
+)
+
+
+def is_negated(between_text: str) -> bool:
+    return bool(_NEGATION_RE.search((between_text or "").lower()))
 
 
 def detect_predicate(between_text: str) -> str | None:
@@ -126,9 +160,12 @@ def detect_predicate(between_text: str) -> str | None:
     """
     norm = normalize_text(between_text or "")
     m = _PHRASE_RE.search(norm)
-    if not m:
+    if not m or is_negated(between_text):
         return None
-    return RELATION_LEXICON[m.group(0).lower()]
+    key = m.group(0).lower()
+    return RELATION_LEXICON.get(key) or next(
+        RELATION_LEXICON[p] for p in _STEM_PREFIXES if key.startswith(p)
+    )
 
 
 def build_relationships(
@@ -148,8 +185,10 @@ def build_relationships(
     `node_map` is the {(canonical, label): node_id} returned by
     `build_article_graph`; when omitted, nodes are looked up in one query.
 
-    Returns the number of distinct typed triples found.
+    Returns the number of distinct typed triples found. Idempotent: the
+    article's previous triples are replaced.
     """
+    session.execute(Relationship.__table__.delete().where(Relationship.article_id == article_id))
     keyed = []
     for ent in raw_entities:
         t = (ent.get("text") or "").strip()
