@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Graph integrity fixes from an external review. **After deploying:** run
+`DRY_RUN=1 docker compose run --rm worker scripts/renormalize_entities.py`,
+check the plan, then run it without `DRY_RUN`.
+
+### Fixed
+- **Graph counts inflated on re-processing.** Re-running NER on an article added
+  its node mention counts and edge weights again. The previous contribution is now
+  retracted first, and the article's relationship triples are replaced.
+- **Slow NER claims could be written twice.** If extraction outlived the zombie
+  timeout and another replica reclaimed the article, both wrote it. The worker now
+  re-checks its claim under a row lock before writing.
+- **Duplicate stories under concurrency.** Story find-or-create is serialized with
+  a transaction-scoped advisory lock.
+- **Merges silently deleted data.** All FKs to `entity_nodes` cascade; the
+  similarity merge dropped relationships, watchlist entries and alert rules of
+  merged nodes, and the Wikidata merge also orphaned mentions and could fail on
+  duplicate edges. All merge paths now use one lossless `merge_nodes`.
+- **Negated relations.** "A denied that it acquired B" no longer yields
+  `A → owns → B`; cue phrases match whole words ("won" no longer fires on
+  "wonder"); Macedonian cues `potpisha`, `naznachi`, `se ozheni`, `potkrepuva`,
+  `sozdade` were misspelled and never matched.
+- **Normalization vs docs.** `north-macedonia` now normalizes to
+  `north macedonia` as documented (was `northmacedonia`), so hyphenated and
+  spaced spellings share one node. `scripts/renormalize_entities.py` re-keys
+  existing nodes.
+
+### Changed
+- CI enforces a minimum backend coverage of 50%.
+- `scripts/merge_by_wikidata.py` is a thin wrapper over the scheduler's merge.
+
+
 ## [0.1.3] — 2026-12-04
 
 Pipeline accuracy + throughput overhaul. **After deploying:** run

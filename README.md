@@ -224,9 +224,13 @@ The `ner` service claims `sentiment_done` articles in batches and, per article:
    (`normalize_entity`) and attached to a canonical `EntityNode`; mentions are stored in
    the `entities` table.
 3. **Co-occurrence edges** (`entity_edges`): every pair of distinct nodes in an article
-   increments an undirected edge weight.
-4. **Relationship triples** (`src/nlp/relations.py` → `relationships` table): simple
-   subject–verb–object extraction over the article.
+   increments an undirected edge weight. Re-processing an article first retracts its
+   previous contribution, so node counts and edge weights never inflate.
+4. **Relationship triples** (`src/nlp/relations.py` → `relationships` table): cue-phrase
+   matching (en/mk/sq/tr, whole words) between two entities in the same sentence.
+   Explicit negation/denial suppresses the triple ("A denied that it acquired B").
+   It is not a parser: passive voice and long-distance structure are not handled, so
+   treat triples as leads, not facts.
 5. **Story assignment** (`src/nlp/stories.py`): articles are clustered into `stories`
    (events) incrementally — a new article is assigned to the best-matching existing story
    by shared entity overlap, or starts a new story. Full recomputation is available via
@@ -239,8 +243,9 @@ This is the de-duplication layer. Two stages:
   - transliterates **Macedonian Cyrillic → Latin** (official RNM transliteration),
   - folds **Turkish / Albanian** diacritics & special letters to ASCII
     (`İ→i`, `ë→e`, `ş→s`, `ç→c`, `ğ→g`, …),
-  - strips combining marks, lowercases, and removes digits/punctuation
-    (`skopje12` → `skopje`, `north-macedonia` → `north macedonia`).
+  - strips combining marks, lowercases, turns hyphens/slashes into spaces and removes
+    other digits/punctuation (`skopje12` → `skopje`, `north-macedonia` →
+    `north macedonia`, `U.S.` → `us`).
   This already collapses most surface-form variants (e.g. `Скопје` → `skopje`,
   `Tiranë` → `tirane`) at zero cost.
 
@@ -255,6 +260,15 @@ This is the de-duplication layer. Two stages:
   DRY_RUN=1 docker compose run --rm worker scripts/merge_entities.py
   docker compose run --rm worker scripts/merge_entities.py
   ```
+
+- **Lossless merging** (`src/nlp/merge.py`) — every merge path (similarity, Wikidata,
+  re-normalisation) goes through `merge_nodes`, which repoints mentions, edges,
+  relationships, watchlist entries, alert rules and stories before deleting the
+  merged-away node (all FKs to `entity_nodes` cascade, so a bare delete loses data).
+
+- **Re-keying after a normalisation change** (`scripts/renormalize_entities.py`) —
+  recomputes each node's key from its aliases and renames or merges nodes whose key
+  changed. Idempotent; `DRY_RUN=1` to preview.
 
 > **Design note / lesson learned.** Co-occurrence-based merging was tried and **rejected**:
 > in news, entities that appear in the same article are normally *different* entities in
@@ -667,8 +681,11 @@ docker compose exec postgres psql -U news -d news_intelligence \
 `sentiment_done` should drain; throughput ≈ `N ×` the single-replica rate.
 
 **Caveats:**
-- *Story assignment is eventual-consistency* (`assign_story`): concurrent replicas may
-  rarely spawn a duplicate story cluster. Soft issue, not a crash; reconcilable later.
+- *Story assignment is serialized* (`assign_story` takes a transaction-scoped advisory
+  lock), so concurrent replicas cannot create duplicate stories for the same event.
+- *Slow-claim takeover:* if NER on one article outlives `ner_zombie_min`, another replica
+  may reclaim it; the original worker re-checks its claim under a row lock before
+  writing and backs off, so the article is written once.
 - *Cold-start burst:* all replicas load the ONNX model at boot (CPU/IO spike), but the
   shared `hf_cache` volume avoids re-downloading the weights.
 
