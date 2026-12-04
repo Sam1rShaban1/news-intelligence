@@ -17,7 +17,7 @@ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 from config.settings import settings
 from src.nlp.lexicon import lexicon_sentiment
 from src.nlp.normalize import normalize_text
-from src.nlp.sentiment_onnx import transformer_sentiment
+from src.nlp.sentiment_onnx import transformer_sentiment, transformer_sentiment_batch
 
 logger = logging.getLogger(__name__)
 
@@ -45,18 +45,27 @@ def analyze_sentiment(text: str, lang: str | None = "en") -> dict:
         except Exception:
             logger.debug("Transformer sentiment unavailable", exc_info=True)
 
+    return _fallback(text, lang)
+
+
+def _fallback(text: str, lang: str | None) -> dict:
+    if not text or not text.strip():
+        return {"score": 0.0, "label": "neutral", "method": "none"}
     if lang in LEXICON_LANGS:
         score, label, hits = lexicon_sentiment(normalize_text(text), lang)
         return {"score": score, "label": label, "method": "lexicon", "hits": hits}
-
-    scores = _analyzer.polarity_scores(text)
-    compound = scores["compound"]
-
-    if compound >= 0.05:
-        label = "pos"
-    elif compound <= -0.05:
-        label = "neg"
-    else:
-        label = "neutral"
-
+    compound = _analyzer.polarity_scores(text)["compound"]
+    label = "pos" if compound >= 0.05 else "neg" if compound <= -0.05 else "neutral"
     return {"score": compound, "label": label, "method": "vader"}
+
+
+def analyze_sentiment_batch(texts: list[str], langs: list[str | None]) -> list[dict]:
+    """Batched `analyze_sentiment`: one padded transformer call for the whole batch."""
+    if settings.sentiment_model in ("auto", "transformer"):
+        try:
+            res = transformer_sentiment_batch(texts)
+            if res is not None:
+                return res
+        except Exception:
+            logger.debug("Transformer sentiment unavailable", exc_info=True)
+    return [_fallback(t, lg) for t, lg in zip(texts, langs)]

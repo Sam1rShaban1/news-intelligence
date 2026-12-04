@@ -8,7 +8,6 @@ worker and CPU-friendly via onnxruntime.
 """
 
 import logging
-import math
 import os
 
 from config.settings import settings
@@ -18,6 +17,8 @@ logger = logging.getLogger(__name__)
 # cardiffnlp/twitter-xlm-roberta-base-sentiment-latest label order.
 _RAW_LABELS = ["negative", "neutral", "positive"]
 _LABEL_MAP = {"negative": "neg", "neutral": "neutral", "positive": "pos"}
+# XLM-RoBERTa <pad> token id (attention-masked out, so its value only needs to be valid).
+_PAD_ID = 1
 
 _session = None
 _tokenizer = None
@@ -66,40 +67,79 @@ def _load() -> tuple:
     return _session, _tokenizer
 
 
-def transformer_sentiment(text: str) -> dict | None:
-    """Return {score, label, method, confidence} or None if unavailable."""
+def _feeds(session, encodings) -> dict:
+    """Build padded int64 feeds for a batch of `tokenizers` encodings."""
+    import numpy as np
+
+    width = max(len(e.ids) for e in encodings)
+    ids = np.full((len(encodings), width), _PAD_ID, dtype=np.int64)
+    mask = np.zeros((len(encodings), width), dtype=np.int64)
+    for row, enc in enumerate(encodings):
+        ids[row, : len(enc.ids)] = enc.ids
+        mask[row, : len(enc.ids)] = 1
+    feeds = {}
+    for inp in session.get_inputs():
+        name = inp.name.lower()
+        if "attention" in name:
+            feeds[inp.name] = mask
+        elif "token_type" in name:
+            feeds[inp.name] = np.zeros_like(ids)
+        else:
+            feeds[inp.name] = ids
+    return feeds
+
+
+def _to_result(logits) -> dict:
+    import numpy as np
+
+    z = np.asarray(logits, dtype=np.float64)
+    probs = np.exp(z - z.max())
+    probs /= probs.sum()
+    idx = int(probs.argmax())
+    raw = _RAW_LABELS[idx] if idx < len(_RAW_LABELS) else "neutral"
+    label = _LABEL_MAP.get(raw, "neutral")
+    conf = float(probs[idx])
+    # Signed polarity: P(pos) - P(neg). Unlike "confidence of the argmax label",
+    # this is continuous across labels, so averages (story / source / trend
+    # aggregates) are meaningful.
+    signed = float(probs[2] - probs[0]) if len(probs) == 3 else 0.0
+    return {
+        "score": round(signed, 4),
+        "label": label,
+        "method": "transformer",
+        "confidence": round(conf, 4),
+    }
+
+
+def transformer_sentiment_batch(texts: list[str], max_batch: int = 16) -> list[dict] | None:
+    """Score many texts with padded batched inference. None if model unavailable.
+
+    Empty texts get a neutral result without touching the model.
+    """
     session, tokenizer = _load()
-    if session is None or tokenizer is None or not text or not text.strip():
+    if session is None or tokenizer is None:
         return None
-
+    out: list[dict | None] = [None] * len(texts)
+    todo = [(i, t) for i, t in enumerate(texts) if t and t.strip()]
+    for i, t in enumerate(texts):
+        if not (t and t.strip()):
+            out[i] = {"score": 0.0, "label": "neutral", "method": "none", "confidence": 0.0}
     try:
-        enc = tokenizer.encode(text, add_special_tokens=True)
-        feeds = {}
-        for inp in session.get_inputs():
-            name = inp.name.lower()
-            if "input" in name or "ids" in name:
-                feeds[inp.name] = [list(enc.ids)]
-            elif "attention" in name:
-                feeds[inp.name] = [list(enc.attention_mask)]
-            elif "token_type" in name:
-                feeds[inp.name] = [[0] * len(enc.ids)]
-            else:
-                feeds[inp.name] = [list(enc.ids)]
-
-        logits = session.run(None, feeds)[0][0]
-        exps = [math.exp(x - max(logits)) for x in logits]
-        probs = [e / sum(exps) for e in exps]
-        idx = int(max(range(len(probs)), key=lambda i: probs[i]))
-        raw = _RAW_LABELS[idx] if idx < len(_RAW_LABELS) else "neutral"
-        label = _LABEL_MAP.get(raw, "neutral")
-        conf = float(probs[idx])
-        signed = conf if label == "pos" else (-conf if label == "neg" else 0.0)
-        return {
-            "score": round(signed, 4),
-            "label": label,
-            "method": "transformer",
-            "confidence": round(conf, 4),
-        }
+        for start in range(0, len(todo), max_batch):
+            chunk = todo[start : start + max_batch]
+            encs = tokenizer.encode_batch([t for _, t in chunk], add_special_tokens=True)
+            logits = session.run(None, _feeds(session, encs))[0]
+            for (i, _), row in zip(chunk, logits):
+                out[i] = _to_result(row)
     except Exception as e:  # pragma: no cover - model/format dependent
         logger.warning("Transformer sentiment inference failed: %s", e)
         return None
+    return out  # type: ignore[return-value]
+
+
+def transformer_sentiment(text: str) -> dict | None:
+    """Return {score, label, method, confidence} or None if unavailable."""
+    if not text or not text.strip():
+        return None
+    res = transformer_sentiment_batch([text])
+    return res[0] if res else None
