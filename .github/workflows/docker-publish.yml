@@ -36,7 +36,10 @@ jobs:
         id: meta
         with:
           images: ${{ env.BACKEND_IMAGE }}
-          latest: false
+          # metadata-action has no `latest` input (it was silently ignored, so the
+          # semver rule auto-added :latest to every job and the pi build won the
+          # race). `latest` is controlled by the flavor.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{raw}}
             type=semver,pattern={{version}}
@@ -73,7 +76,10 @@ jobs:
         id: meta
         with:
           images: ${{ env.BACKEND_IMAGE }}
-          latest: false
+          # metadata-action has no `latest` input (it was silently ignored, so the
+          # semver rule auto-added :latest to every job and the pi build won the
+          # race). `latest` is controlled by the flavor.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{raw}},suffix=-pi
             type=semver,pattern={{version}},suffix=-pi
@@ -109,7 +115,10 @@ jobs:
         id: meta
         with:
           images: ${{ env.FRONTEND_IMAGE }}
-          latest: false
+          # metadata-action has no `latest` input (it was silently ignored, so the
+          # semver rule auto-added :latest to every job and the pi build won the
+          # race). `latest` is controlled by the flavor.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{raw}}
             type=semver,pattern={{version}}

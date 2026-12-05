@@ -166,7 +166,11 @@ def test_pdf_export_article():
 
 # ---- Semantic (embeddings) search ------------------------------------------
 
-def test_semantic_search():
+def test_semantic_search(monkeypatch):
+    from config.settings import settings
+
+    # CI has no fastembed: opt in to the hashing fallback explicitly.
+    monkeypatch.setattr(settings, "embeddings_allow_hashing", True)
     with SessionLocal() as db:
         sid = _source(db, name="SemSrc", url="https://example.com/sem")
         a1 = _article(db, sid, "economy inflation prices rise", day=0, lang="en")
