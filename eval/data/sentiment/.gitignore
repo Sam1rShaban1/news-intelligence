@@ -1,0 +1,5 @@
+# Article text is third-party copyrighted content: keep it local.
+# Only derived predictions/metrics (eval/sentiment_predictions.jsonl,
+# eval/table_sentiment.*) are committed.
+*
+!.gitignore

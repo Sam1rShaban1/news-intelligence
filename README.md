@@ -68,8 +68,9 @@ See [ROADMAP.md](ROADMAP.md) for planned **region packs** and i18n work.
 - **Multi-source ingestion** — pulls RSS/Atom feeds across 4 languages (MK / SQ / EN / TR),
   extracts article text, and de-duplicates by URL.
 - **Sentiment analysis** — per-article sentiment (positive / negative / neutral) using a
-  multilingual XLM-RoBERTa transformer served as an ONNX model, with a VADER/lexicon
-  fallback for speed or when the model is unavailable.
+  multilingual mmBERT transformer (Horizon-Labs multilingual-sentiment-base) served as an
+  ONNX model, chosen on a per-language news benchmark (`eval/run_sentiment.py`), with a
+  VADER/lexicon fallback when the model is unavailable.
 - **Multilingual NER** — extracts entities (PER, ORG, LOC, MISC) with **GLiNER2** (ONNX),
   which works across all four languages without per-language models.
 - **Knowledge graph** — resolves entities into canonical nodes, records co-occurrence
@@ -96,7 +97,7 @@ Postgres database and talk over the compose network.
 | `postgres`  | `pgvector/pgvector:pg16`        | 1 GB    | PostgreSQL 16 + `pgvector` + full-text search. Persistent `pgdata` volume. |
 | `migrate`   | `ghcr.io/sam1rshaban1/news-intelligence-worker` | — | One-shot `alembic upgrade head` (runs before worker/ner at startup). |
 | `seed`      | same image                       | —       | One-shot `scripts/seed_sources.py` (loads `config/sources.yml`). |
-| `worker`    | same image                       | 1 GB    | Scheduler + fetch + extract + sentiment. |
+| `worker`    | same image                       | 2 GB    | Scheduler + fetch + extract + sentiment (model ~1.1 GB loaded). |
 | `ner`       | same image                       | 2 GB    | GLiNER2 ONNX NER + knowledge-graph construction (model cached in `hf_cache`). |
 | `web`       | same image                       | 512 MB  | FastAPI REST API (`:8000`). |
 | `frontend` | `ghcr.io/sam1rshaban1/news-intelligence-frontend` | 128 MB | React + Vite + Tailwind SPA (nginx) on `:8501`; proxies `/api/*` → `web:8000`. |
@@ -149,9 +150,9 @@ new → fetched → extracted → sentiment_done → analyzed
   full-text search.
 - **NER:** `gliner2-onnx` running the multilingual **GLiNER2** model
   (`lmo3/gliner2-multi-v1-onnx`) on CPU via ONNX Runtime.
-- **Sentiment:** `onnxruntime` + a pre-exported **int8 XLM-RoBERTa** ONNX model
-  (`onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`, ~279 MB) + `tokenizers`;
-  VADER (`vaderSentiment`) as a lexicon fallback.
+- **Sentiment:** `onnxruntime` + the int8 ONNX export of
+  **Horizon-Labs/multilingual-sentiment-base** (mmBERT-base, ~641 MB, 512 tokens) +
+  `tokenizers`; VADER (`vaderSentiment`) and an mk/sq/tr lexicon as fallback.
 - **Article extraction:** `trafilatura` (primary), `newspaper4k` and a BeautifulSoup fallback, from a single SSRF-guarded fetch; `feedparser` for discovery.
 - **Scheduling:** `apscheduler` (inside the worker).
 
@@ -174,11 +175,10 @@ the full attribution.
 | Component | Use | Source | License |
 |-----------|-----|--------|---------|
 | **GLiNER2** (`lmo3/gliner2-multi-v1-onnx`) | Multilingual NER (ONNX) | [huggingface.co/lmo3/gliner2-multi-v1-onnx](https://huggingface.co/lmo3/gliner2-multi-v1-onnx) | Apache-2.0 |
-| **XLM-RoBERTa sentiment** (`onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`, int8) | Per-article sentiment (ONNX) | [huggingface.co/onnx-community/twitter-xlm-roberta-base-sentiment-ONNX](https://huggingface.co/onnx-community/twitter-xlm-roberta-base-sentiment-ONNX) | MIT* |
+| **Multilingual sentiment** (`Horizon-Labs/multilingual-sentiment-base`, int8 ONNX) | Per-article sentiment (ONNX) | [huggingface.co/Horizon-Labs/multilingual-sentiment-base](https://huggingface.co/Horizon-Labs/multilingual-sentiment-base) | Apache-2.0* |
 | **VADER** (`vaderSentiment`) | Lexicon sentiment fallback | [github.com/cjhutto/vaderSentiment](https://github.com/cjhutto/vaderSentiment) | MIT |
 
-\* Derived from `cardiffnlp/twitter-xlm-roberta-base-sentiment`, built on XLM-RoBERTa
-(Meta, MIT).
+\* Fine-tuned from `jhu-clsp/mmBERT-base` (MIT).
 
 **Key libraries**
 
@@ -211,7 +211,7 @@ SSRF guard that blocks non-http(s) and internal/loopback addresses.
   was removed (migration `007_fts_fix`) — the index is now owned by Python so it can use
   the transliterated normalisation.
 - **Sentiment** is computed by `src/nlp/sentiment_onnx.py`. With
-  `NEWS_SENTIMENT_MODEL=transformer` it runs the multilingual XLM-RoBERTa ONNX model;
+  `NEWS_SENTIMENT_MODEL=transformer` it runs the multilingual mmBERT ONNX model;
   `auto` (default) uses the transformer when the model file is present, otherwise the
   VADER lexicon; `lexicon` forces VADER. ONNX is configured with
   `intra_op_num_threads` capped (so it doesn't starve the rest of the Pi).
@@ -391,6 +391,10 @@ template is provided in [`.env.example`](.env.example).
 | `NEWS_GLINER_MODEL_SHA256` | _(empty)_ | Optional sha256 of any one model `.onnx` file; loader refuses the model on mismatch. |
 | `NEWS_SENTIMENT_MODEL` | `auto` | `auto` \| `transformer` \| `lexicon`. |
 | `NEWS_SENTIMENT_MODEL_PATH` | `/app/models/sentiment.onnx` | Transformer ONNX path. |
+| `NEWS_SENTIMENT_TOKENIZER_PATH` | *(sibling `sentiment_tokenizer.json`)* | Tokenizer JSON for the sentiment model. |
+| `NEWS_SENTIMENT_CONFIG_PATH` | *(sibling `sentiment_config.json`)* | HF `config.json`; its `id2label` sets the class order. |
+| `NEWS_SENTIMENT_MAX_TOKENS` | `512` | Truncation length (1024 measured no better, 2x slower). |
+| `NEWS_SENTIMENT_BATCH_SIZE` | `4` | Texts per inference call; peak memory grows with batch x tokens. |
 | `NEWS_CORS_ORIGINS` | `http://localhost:3000,http://localhost:8501,http://127.0.0.1:8501` | Comma-separated allowed CORS origins (never `*` with credentials). |
 | `NEWS_FEATURE_NER` / `_EMBEDDINGS` / `_PDF_EXPORT` / `_ALERTS` | `true` | Toggle optional pipelines (the `pi` target disables NER + embeddings). |
 | `NEWS_NER_BATCH_SIZE` | `50` | Articles claimed per NER cycle (override per `ner` service in `docker-compose.yml`). |
@@ -581,7 +585,7 @@ so every deployment fetches the same weights. For supply-chain assurance, set
 files (compute it with `sha256sum` on the cached file); the loader refuses to use
 the model if none of the `.onnx` files match.
 
-**Sentiment (transformer) — baked in.** The XLM-RoBERTa sentiment ONNX model is
+**Sentiment (transformer) — baked in.** The mmBERT sentiment ONNX model is
 downloaded and **sha256-verified at image build time** (see `Dockerfile`), so no
 runtime download is needed for sentiment.
 
@@ -707,8 +711,10 @@ docker compose exec postgres psql -U news -d news_intelligence \
   (`shkup`/`shkupi`/`shkupit`, `macedonia`/`maqedonia`, `kosova`/`kosovo`) *are* merged
   by the similarity backfill.
 - **NER recall varies** by language; the graph is only as rich as what GLiNER2 extracts.
-- **Sentiment** with the lexicon fallback is coarse (strong political/news vocabulary);
-  the transformer model is more balanced but still a general-purpose sentiment model.
+- **Sentiment** with the lexicon fallback is coarse (strong political/news vocabulary).
+  The transformer scores macro-F1 0.69 (mk) / 0.61 (sq) on SADEmma news; it was
+  fine-tuned on reviews/social text, and tr/en news accuracy is not yet measured
+  (see `eval/README.md` §6).
 - **`stories`** are clustered heuristically by shared entities, not by full semantic
   similarity.
 - **Alerts are in-app only** in this release — alert rules are evaluated and shown on

@@ -58,6 +58,17 @@ class Settings(BaseSettings):
     # transformer = force ONNX (falls back if missing); lexicon = skip ONNX.
     sentiment_model: str = "auto"
     sentiment_model_path: str = "/app/models/sentiment.onnx"
+    # Swap the sentiment model without code changes (see src/nlp/sentiment_onnx.py).
+    # Empty = sibling files of sentiment_model_path (sentiment_tokenizer.json /
+    # sentiment_config.json). The config's id2label sets the class order.
+    sentiment_tokenizer_path: str = ""
+    sentiment_config_path: str = ""
+    # 512 tokens covers the headline + most of a news article; 1024 measured no
+    # better on SADEmma (0.653 vs 0.648 macro-F1) at 2x time and ~+350 MB peak.
+    sentiment_max_tokens: int = 512
+    # Peak memory grows with batch x tokens (mmBERT-base, 512 tokens: ~1.24 GB
+    # at 4, ~1.76 GB at 8). The worker container is sized for 4.
+    sentiment_batch_size: int = 4
 
     # API protection. If `api_key` is set, every API route (except /health) requires
     # an `X-API-Key` header matching it. Leave empty to disable auth (single-tenant,

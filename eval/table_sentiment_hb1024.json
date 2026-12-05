@@ -1,0 +1,131 @@
+{
+ "_provenance": {
+  "date_run": "2026-12-05T13:31:37.217272+00:00",
+  "git_commit": "unknown",
+  "hardware": {
+   "platform": "Linux-7.1.9-arch1-2-x86_64-with-glibc2.41",
+   "machine": "x86_64",
+   "processor": "unknown",
+   "cpu_count": 16,
+   "python": "3.14.10",
+   "mem_total": "MemTotal:       16052348 kB",
+   "tier_hint": "vps-or-unknown"
+  },
+  "docker_images": {
+   "backend_image": "ghcr.io/sam1rshaban1/news-intelligence-worker",
+   "frontend_image": "ghcr.io/sam1rshaban1/news-intelligence-frontend",
+   "image_tag": "latest"
+  },
+  "seed": 42,
+  "python_argv": [
+   "eval/run_sentiment.py",
+   "--model",
+   "horizon-base",
+   "--max-tokens",
+   "1024",
+   "--out",
+   "eval/sentiment_predictions_hb1024.jsonl",
+   "--table",
+   "eval/table_sentiment_hb1024"
+  ],
+  "models": {
+   "horizon-base": "Horizon-Labs/multilingual-sentiment-base@527798bdff86b0e3edf1df2a61361879ca41e7ec"
+  },
+  "data": [
+   "/src/eval/data/sentiment/sademma.jsonl"
+  ],
+  "max_tokens": 1024
+ },
+ "results": [
+  {
+   "model": "horizon-base",
+   "lang": "mk",
+   "n": 135,
+   "f1_neg": 0.5964912280701754,
+   "f1_neutral": 0.7904191616766467,
+   "f1_pos": 0.6521739130434783,
+   "macro_f1": 0.6796947675967667,
+   "accuracy": 0.725925925925926,
+   "ci_low": 0.5806363484924205,
+   "ci_high": 0.7623192822408346,
+   "ms_per_article": 1221.3727614290658,
+   "confusion": {
+    "neg": {
+     "neg": 17,
+     "neutral": 10,
+     "pos": 1
+    },
+    "neutral": {
+     "neg": 11,
+     "neutral": 66,
+     "pos": 9
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 5,
+     "pos": 15
+    }
+   }
+  },
+  {
+   "model": "horizon-base",
+   "lang": "sq",
+   "n": 154,
+   "f1_neg": 0.4444444444444444,
+   "f1_neutral": 0.7513227513227513,
+   "f1_pos": 0.676923076923077,
+   "macro_f1": 0.6242300908967575,
+   "accuracy": 0.6818181818181818,
+   "ci_low": 0.5318273991497596,
+   "ci_high": 0.7133368582465516,
+   "ms_per_article": 1221.3727614290658,
+   "confusion": {
+    "neg": {
+     "neg": 12,
+     "neutral": 19,
+     "pos": 1
+    },
+    "neutral": {
+     "neg": 9,
+     "neutral": 71,
+     "pos": 6
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 13,
+     "pos": 22
+    }
+   }
+  },
+  {
+   "model": "horizon-base",
+   "lang": "all",
+   "n": 289,
+   "f1_neg": 0.5225225225225224,
+   "f1_neutral": 0.7696629213483146,
+   "f1_pos": 0.6666666666666666,
+   "macro_f1": 0.6529507035125012,
+   "accuracy": 0.7024221453287197,
+   "ci_low": 0.5929919750664004,
+   "ci_high": 0.7083590491454056,
+   "ms_per_article": 1221.3727614290658,
+   "confusion": {
+    "neg": {
+     "neg": 29,
+     "neutral": 29,
+     "pos": 2
+    },
+    "neutral": {
+     "neg": 20,
+     "neutral": 137,
+     "pos": 15
+    },
+    "pos": {
+     "neg": 2,
+     "neutral": 18,
+     "pos": 37
+    }
+   }
+  }
+ ]
+}

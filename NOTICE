@@ -12,11 +12,10 @@ Machine-learning models
   Author: knowledgator
   License: Apache-2.0
 
-- XLM-RoBERTa sentiment (int8 ONNX)
-  Repo: https://huggingface.co/onnx-community/twitter-xlm-roberta-base-sentiment-ONNX
-  Derived from cardiffnlp/twitter-xlm-roberta-base-sentiment,
-  built on XLM-RoBERTa (Meta).
-  License: MIT
+- Multilingual sentiment (int8 ONNX)
+  Repo: https://huggingface.co/Horizon-Labs/multilingual-sentiment-base
+  Fine-tuned from jhu-clsp/mmBERT-base (MIT).
+  License: Apache-2.0
 
 - VADER sentiment lexicon (vaderSentiment)
   Author: Clayton Hutto & Eric Gilbert

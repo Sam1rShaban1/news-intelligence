@@ -199,6 +199,47 @@ Expected runtime: 1 hour attended/unattended.
 
 ---
 
+## 6. News sentiment by language (Table S1)
+
+Article-level 3-class sentiment (negative / neutral / positive), scored with
+macro-F1 and a seeded bootstrap 95% CI. Every model sees the text production
+scores (title + body) through the production ONNX class.
+
+```bash
+# mk + sq gold: SADEmma 1.0 (CLARIN.SI 11356/1987, CC BY-SA 4.0). Fetches the
+# article text with the production extractor, Wayback fallback for dead links.
+docker compose run --rm worker eval/fetch_sademma.py
+# tr + en gold: sample from the DB, annotate `label` per eval/sentiment_guideline.md
+docker compose run --rm worker eval/sample_sentiment.py --langs tr,en --per-lang 100
+# Compare models (defaults: current, lexicon, horizon-base, horizon-small)
+docker compose run --rm worker eval/run_sentiment.py
+docker compose run --rm worker eval/run_sentiment.py --model current --max-tokens 64 \
+    --out eval/sentiment_predictions_t64.jsonl --table eval/table_sentiment_t64
+```
+
+Article text stays local (`eval/data/sentiment/` is gitignored); predictions hold
+ids and labels only. **Results (2026-12-05, SADEmma mk n=135, sq n=154; 289 of
+397 URLs still fetchable):**
+
+| model | input | mk | sq | all | ms/article |
+|---|---|---|---|---|---|
+| current (twitter-xlm-roberta, int8) | 512 tok | 0.259 | 0.258 | 0.261 | 183 |
+| current | 64 tok | – | – | 0.509 | 12 |
+| lexicon / VADER fallback | full | 0.521 | 0.432 | 0.482 | 0.5 |
+| Horizon-Labs multilingual-sentiment-small (int8) | 512 tok | 0.622 | 0.574 | 0.596 | 247 |
+| Horizon-Labs multilingual-sentiment-base (int8) | 128 tok | – | – | 0.637 | 116 |
+| **Horizon-Labs multilingual-sentiment-base (int8)** | 512 tok | **0.693** | **0.609** | **0.648** | 511 |
+| Horizon-Labs multilingual-sentiment-base (int8) | 1024 tok | – | – | 0.653 | 1221 |
+
+Production uses Horizon-base at 512 tokens: 1024 is within noise of 512 at 2x the
+time. Peak RSS on the 48 longest articles (ORT memory arena off): 1.24 GB at
+512 tokens x batch 4, 1.57 GB at 1024 x batch 2 (model ~1.1 GB loaded).
+
+The current tweet-trained model predicts *neutral* for 288/289 full articles:
+it is correct on short sentences but its signal averages out over long text.
+CIs and per-class F1 are in `eval/table_sentiment*.{md,json}`. Caveats: small
+n (mk positive n=21 after link rot); no tr/en gold yet.
+
 ## Single-command per script
 
 | Script | Invocation | Output |

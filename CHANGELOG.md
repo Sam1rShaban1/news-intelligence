@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Sentiment model is swappable via settings (`NEWS_SENTIMENT_MODEL_PATH`,
+  `NEWS_SENTIMENT_TOKENIZER_PATH`, `NEWS_SENTIMENT_CONFIG_PATH`,
+  `NEWS_SENTIMENT_MAX_TOKENS`); class order is read from the model's
+  `config.json`.
+- News sentiment benchmark (`eval/fetch_sademma.py`, `eval/sample_sentiment.py`,
+  `eval/run_sentiment.py`, `eval/sentiment_guideline.md`) on SADEmma 1.0 (mk, sq)
+  plus in-house tr/en sets. First results: the current model scores macro-F1
+  0.26 on full articles (near-always neutral); Horizon-Labs
+  multilingual-sentiment-base scores 0.65.
+
+### Changed
+- **Sentiment model is now Horizon-Labs/multilingual-sentiment-base** (mmBERT,
+  int8 ONNX, Apache-2.0, pinned revision + sha256), 512 tokens, batch 4,
+  length-sorted batches, ONNX Runtime memory arena off. The `worker` container
+  limit is raised to 2 GB. **After deploying:** `docker compose run --rm worker
+  scripts/rescore_articles.py --only sentiment,stories`.
 ### Fixed
 - **`:latest` pointed at the pi image.** `docker/metadata-action` has no
   `latest` input, so `latest: false` was ignored and the semver rule tagged every
