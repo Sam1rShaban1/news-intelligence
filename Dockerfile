@@ -41,18 +41,24 @@ FROM base AS vps
 COPY requirements/vps.lock /tmp/vps.lock
 RUN pip install --no-cache-dir -r /tmp/vps.lock
 
-# Bake the multilingual ONNX sentiment model (int8 quantized, ~279 MB).
-# Source: onnx-community/twitter-xlm-roberta-base-sentiment-ONNX
-# Pinned by sha256 and verified at build time (supply-chain hardening).
-ARG MODEL_ONNX_SHA256=6c7c4e804129149d58eb1d11a576129f4270f46134dd074315b8aea05d178e20
-ARG TOKENIZER_SHA256=b74659c780d49afad7a7b9799868f75cbd3014fb6c34956e85a793028d38094a
+# Bake the multilingual ONNX sentiment model (int8, ~641 MB):
+# Horizon-Labs/multilingual-sentiment-base (mmBERT-base, Apache-2.0), chosen on
+# eval/run_sentiment.py (SADEmma mk/sq news: macro-F1 0.65 vs 0.26 for the
+# previous twitter-xlm-roberta). Pinned to a commit and verified by sha256 at
+# build time (supply-chain hardening). config.json carries the class order.
+ARG SENTIMENT_REPO=Horizon-Labs/multilingual-sentiment-base
+ARG SENTIMENT_REVISION=527798bdff86b0e3edf1df2a61361879ca41e7ec
+ARG MODEL_ONNX_SHA256=a8076cdb7c6c19de136036ee72f2475f822b622d2162c0798687fcde0b907fc7
+ARG TOKENIZER_SHA256=f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a
+ARG CONFIG_SHA256=ba605d60a7e1b2036c12ed44acf8e865cbf346f5717905ff4fc906a454eaeb07
 RUN mkdir -p /app/models && \
-    curl -fsSL "https://huggingface.co/onnx-community/twitter-xlm-roberta-base-sentiment-ONNX/resolve/main/onnx/model_int8.onnx" \
-         -o /app/models/sentiment.onnx && \
-    curl -fsSL "https://huggingface.co/onnx-community/twitter-xlm-roberta-base-sentiment-ONNX/resolve/main/tokenizer.json" \
-         -o /app/models/sentiment_tokenizer.json && \
+    base="https://huggingface.co/${SENTIMENT_REPO}/resolve/${SENTIMENT_REVISION}" && \
+    curl -fsSL "${base}/onnx/model_quantized.onnx" -o /app/models/sentiment.onnx && \
+    curl -fsSL "${base}/tokenizer.json" -o /app/models/sentiment_tokenizer.json && \
+    curl -fsSL "${base}/config.json" -o /app/models/sentiment_config.json && \
     echo "${MODEL_ONNX_SHA256}  /app/models/sentiment.onnx" | sha256sum -c - && \
     echo "${TOKENIZER_SHA256}  /app/models/sentiment_tokenizer.json" | sha256sum -c - && \
+    echo "${CONFIG_SHA256}  /app/models/sentiment_config.json" | sha256sum -c - && \
     chmod -R a+rX /app/models
 
 # Run as a non-root user in the final image.

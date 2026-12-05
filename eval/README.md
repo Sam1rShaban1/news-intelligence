@@ -229,6 +229,11 @@ ids and labels only. **Results (2026-12-05, SADEmma mk n=135, sq n=154; 289 of
 | Horizon-Labs multilingual-sentiment-small (int8) | 512 tok | 0.622 | 0.574 | 0.596 | 247 |
 | Horizon-Labs multilingual-sentiment-base (int8) | 128 tok | – | – | 0.637 | 116 |
 | **Horizon-Labs multilingual-sentiment-base (int8)** | 512 tok | **0.693** | **0.609** | **0.648** | 511 |
+| Horizon-Labs multilingual-sentiment-base (int8) | 1024 tok | – | – | 0.653 | 1221 |
+
+Production uses Horizon-base at 512 tokens: 1024 is within noise of 512 at 2x the
+time. Peak RSS on the 48 longest articles (ORT memory arena off): 1.24 GB at
+512 tokens x batch 4, 1.57 GB at 1024 x batch 2 (model ~1.1 GB loaded).
 
 The current tweet-trained model predicts *neutral* for 288/289 full articles:
 it is correct on short sentences but its signal averages out over long text.

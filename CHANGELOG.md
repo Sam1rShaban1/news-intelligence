@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.26 on full articles (near-always neutral); Horizon-Labs
   multilingual-sentiment-base scores 0.65.
 
+### Changed
+- **Sentiment model is now Horizon-Labs/multilingual-sentiment-base** (mmBERT,
+  int8 ONNX, Apache-2.0, pinned revision + sha256), 512 tokens, batch 4,
+  length-sorted batches, ONNX Runtime memory arena off. The `worker` container
+  limit is raised to 2 GB. **After deploying:** `docker compose run --rm worker
+  scripts/rescore_articles.py --only sentiment,stories`.
+
 Graph integrity fixes from an external review. **After deploying:** run
 `DRY_RUN=1 docker compose run --rm worker scripts/renormalize_entities.py`,
 check the plan, then run it without `DRY_RUN`.
