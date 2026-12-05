@@ -96,3 +96,37 @@ def test_capped_sample_respects_source_share():
     picked = capped_sample(recs, 20, 0.25, random.Random(0))
     assert len(picked) == 15  # 5 from "big" + all 10 singletons
     assert sum(src == "big" for _, src in picked) == 5
+
+
+def test_predict_keeps_input_order_when_batching_by_length():
+    """Length-sorted batching must map results back to the right input."""
+    import numpy as np
+
+    from src.nlp.sentiment_onnx import OnnxSentimentModel
+
+    class Enc:
+        def __init__(self, text):
+            self.ids = list(range(1, len(text.split()) + 1))  # 0 is the pad id
+
+    class Tok:
+        def encode_batch(self, texts, add_special_tokens=True):
+            return [Enc(t) for t in texts]
+
+    class Inp:
+        name = "input_ids"
+
+    class Sess:
+        def get_inputs(self):
+            return [Inp()]
+
+        def run(self, _out, feeds):
+            # Positive iff the row has more than 3 real (non-pad) tokens.
+            lens = (feeds["input_ids"] != 0).sum(axis=1)
+            return [np.array([[0.0, 0.0, 5.0] if n > 3 else [5.0, 0.0, 0.0] for n in lens])]
+
+    m = OnnxSentimentModel.__new__(OnnxSentimentModel)
+    m.session, m.tokenizer, m.pad_id = Sess(), Tok(), 0
+    m.labels = {"neg": 0, "neutral": 1, "pos": 2}
+    texts = ["a b c d e f", "a", "", "a b c d", "a b"]
+    labels = [r["label"] for r in m.predict(texts, max_batch=2)]
+    assert labels == ["pos", "neg", "neutral", "pos", "neg"]

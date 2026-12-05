@@ -10,9 +10,12 @@ Loads a 3-class (negative / neutral / positive) ONNX sentiment classifier and it
                                                   to the model, if present) — its
                                                   `id2label` gives the class order
   NEWS_SENTIMENT_MAX_TOKENS       truncation length (default 512)
+  NEWS_SENTIMENT_BATCH_SIZE       texts per inference call (default 4)
 
-Without a config the class order is the baked default
-(cardiffnlp/twitter-xlm-roberta-base-sentiment: negative, neutral, positive).
+The VPS image bakes Horizon-Labs/multilingual-sentiment-base (mmBERT-base, int8;
+chosen on eval/run_sentiment.py: macro-F1 0.65 vs 0.26 for the previous
+tweet-trained XLM-R on SADEmma mk/sq news). Without a config the class order is
+assumed to be negative, neutral, positive.
 Returns None when the model is unavailable so callers fall back to the lexicon
 (mk/sq/tr) / VADER (en) paths. eval/run_sentiment.py uses the same class to
 compare candidate models, so evaluation and production share one code path.
@@ -84,6 +87,10 @@ class OnnxSentimentModel:
         # Cap threads so ORT does not oversubscribe the Pi's few cores.
         so.intra_op_num_threads = threads or min(os.cpu_count() or 1, 4)
         so.inter_op_num_threads = 1
+        # Batches vary in length; the arena keeps the largest allocation forever
+        # (measured: 1.42 -> 1.24 GB peak for mmBERT-base at 512 tokens x 4).
+        so.enable_cpu_mem_arena = False
+        so.enable_mem_pattern = False
         self.session = ort.InferenceSession(
             model_path, sess_options=so, providers=["CPUExecutionProvider"]
         )
@@ -139,19 +146,26 @@ class OnnxSentimentModel:
             "confidence": round(scores[label], 4),
         }
 
-    def predict(self, texts: list[str], max_batch: int = 16) -> list[dict]:
-        """Score texts with padded batched inference; empty texts are neutral."""
+    def predict(self, texts: list[str], max_batch: int = 4) -> list[dict]:
+        """Score texts with padded batched inference; empty texts are neutral.
+
+        Texts are batched by token length so short articles are not padded to
+        the longest one; results come back in input order.
+        """
         out: list[dict] = [
             {"score": 0.0, "label": "neutral", "method": "none", "confidence": 0.0}
             for _ in texts
         ]
-        todo = [(i, t) for i, t in enumerate(texts) if t and t.strip()]
-        for start in range(0, len(todo), max_batch):
-            chunk = todo[start : start + max_batch]
-            encs = self.tokenizer.encode_batch([t for _, t in chunk], add_special_tokens=True)
-            logits = self.session.run(None, self._feeds(encs))[0]
-            for (i, _), row in zip(chunk, logits):
-                out[i] = self._to_result(row)
+        idx = [i for i, t in enumerate(texts) if t and t.strip()]
+        if not idx:
+            return out
+        encs = self.tokenizer.encode_batch([texts[i] for i in idx], add_special_tokens=True)
+        order = sorted(range(len(idx)), key=lambda k: len(encs[k].ids))
+        for start in range(0, len(order), max(1, max_batch)):
+            ks = order[start : start + max_batch]
+            logits = self.session.run(None, self._feeds([encs[k] for k in ks]))[0]
+            for k, row in zip(ks, logits):
+                out[idx[k]] = self._to_result(row)
         return out
 
 
@@ -195,13 +209,15 @@ def get_model() -> OnnxSentimentModel | None:
     return _model
 
 
-def transformer_sentiment_batch(texts: list[str], max_batch: int = 16) -> list[dict] | None:
+def transformer_sentiment_batch(
+    texts: list[str], max_batch: int | None = None
+) -> list[dict] | None:
     """Score many texts with the configured model. None if it is unavailable."""
     model = get_model()
     if model is None:
         return None
     try:
-        return model.predict(texts, max_batch=max_batch)
+        return model.predict(texts, max_batch=max_batch or settings.sentiment_batch_size)
     except Exception as e:  # pragma: no cover - model/format dependent
         logger.warning("Transformer sentiment inference failed: %s", e)
         return None
