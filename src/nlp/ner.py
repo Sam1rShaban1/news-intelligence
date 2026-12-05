@@ -180,6 +180,11 @@ def _resolve_overlaps(ents: list[dict]) -> list[dict]:
     return sorted(kept, key=lambda e: e["start"])
 
 
+def model_available() -> bool:
+    """True when the GLiNER2 model is (or can be) loaded."""
+    return _load_model() is not None
+
+
 def extract_entities(
     text: str, labels: list[str] | None = None, threshold: float | None = None
 ) -> list[dict]:

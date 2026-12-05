@@ -22,6 +22,11 @@ logger = logging.getLogger(__name__)
 def run_embeddings_cycle(config: WorkerConfig, batch_size: int = 64) -> int:
     """One pass: embed analyzed articles that have no embedding yet. Returns count."""
     embedder = get_embedder()
+    if embedder.name == "hashing" and not settings.embeddings_allow_hashing:
+        # Hashing vectors are not comparable with model vectors; persisting them
+        # silently degrades semantic search until every row is recomputed.
+        logger.error("Embedding model unavailable (fastembed missing?); not writing vectors")
+        return 0
     with SessionLocal() as db:
         rows = db.execute(
             select(Article.id, Article.title, Article.summary, Article.content)

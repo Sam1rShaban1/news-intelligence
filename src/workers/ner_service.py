@@ -14,7 +14,7 @@ from config.settings import settings
 from src.db.models.article import Article
 from src.db.session import SessionLocal
 from src.nlp.graph import build_article_graph
-from src.nlp.ner import extract_entities
+from src.nlp.ner import extract_entities, model_available
 from src.nlp.relations import build_relationships
 from src.nlp.stories import assign_story
 from src.workers.claim import claim_batch
@@ -64,6 +64,11 @@ def run_ner_cycle(config: WorkerConfig) -> int:
     back only that article's writes and re-queues it.
     """
     processed = 0
+    # Never claim work the model cannot do: without it extract_entities returns
+    # [] and every article would be marked `analyzed` with no entities.
+    if not model_available():
+        logger.error("NER model unavailable; not claiming articles (wrong image tier?)")
+        return 0
 
     with SessionLocal() as session:
         articles = claim_articles(session, config)
