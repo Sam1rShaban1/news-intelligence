@@ -1,0 +1,396 @@
+{
+ "_provenance": {
+  "date_run": "2026-12-05T13:05:15.130368+00:00",
+  "git_commit": "unknown",
+  "hardware": {
+   "platform": "Linux-7.1.9-arch1-2-x86_64-with-glibc2.41",
+   "machine": "x86_64",
+   "processor": "unknown",
+   "cpu_count": 16,
+   "python": "3.14.10",
+   "mem_total": "MemTotal:       16052348 kB",
+   "tier_hint": "vps-or-unknown"
+  },
+  "docker_images": {
+   "backend_image": "ghcr.io/sam1rshaban1/news-intelligence-worker",
+   "frontend_image": "ghcr.io/sam1rshaban1/news-intelligence-frontend",
+   "image_tag": "latest"
+  },
+  "seed": 42,
+  "python_argv": [
+   "eval/run_sentiment.py"
+  ],
+  "models": {
+   "current": "local:/app/models/sentiment.onnx",
+   "lexicon": "lexicon/vader",
+   "horizon-base": "Horizon-Labs/multilingual-sentiment-base@527798bdff86b0e3edf1df2a61361879ca41e7ec",
+   "horizon-small": "Horizon-Labs/multilingual-sentiment-small@22c061cef9d9122c20b5a47613243a93587a9806"
+  },
+  "data": [
+   "/src/eval/data/sentiment/sademma.jsonl"
+  ],
+  "max_tokens": 512
+ },
+ "results": [
+  {
+   "model": "current",
+   "lang": "mk",
+   "n": 135,
+   "f1_neg": 0.0,
+   "f1_neutral": 0.7782805429864253,
+   "f1_pos": 0.0,
+   "macro_f1": 0.2594268476621418,
+   "accuracy": 0.6370370370370371,
+   "ci_low": 0.24012638230647712,
+   "ci_high": 0.27873563218390807,
+   "ms_per_article": 182.66291181314887,
+   "confusion": {
+    "neg": {
+     "neg": 0,
+     "neutral": 28,
+     "pos": 0
+    },
+    "neutral": {
+     "neg": 0,
+     "neutral": 86,
+     "pos": 0
+    },
+    "pos": {
+     "neg": 0,
+     "neutral": 21,
+     "pos": 0
+    }
+   }
+  },
+  {
+   "model": "current",
+   "lang": "sq",
+   "n": 154,
+   "f1_neg": 0.0,
+   "f1_neutral": 0.7196652719665272,
+   "f1_pos": 0.05405405405405406,
+   "macro_f1": 0.2579064420068604,
+   "accuracy": 0.564935064935065,
+   "ci_low": 0.2222222222222222,
+   "ci_high": 0.307704255980118,
+   "ms_per_article": 182.66291181314887,
+   "confusion": {
+    "neg": {
+     "neg": 0,
+     "neutral": 32,
+     "pos": 0
+    },
+    "neutral": {
+     "neg": 0,
+     "neutral": 86,
+     "pos": 0
+    },
+    "pos": {
+     "neg": 0,
+     "neutral": 35,
+     "pos": 1
+    }
+   }
+  },
+  {
+   "model": "current",
+   "lang": "all",
+   "n": 289,
+   "f1_neg": 0.0,
+   "f1_neutral": 0.7478260869565216,
+   "f1_pos": 0.034482758620689655,
+   "macro_f1": 0.26076961519240377,
+   "accuracy": 0.5986159169550173,
+   "ci_low": 0.23851851851851855,
+   "ci_high": 0.29234511008704556,
+   "ms_per_article": 182.66291181314887,
+   "confusion": {
+    "neg": {
+     "neg": 0,
+     "neutral": 60,
+     "pos": 0
+    },
+    "neutral": {
+     "neg": 0,
+     "neutral": 172,
+     "pos": 0
+    },
+    "pos": {
+     "neg": 0,
+     "neutral": 56,
+     "pos": 1
+    }
+   }
+  },
+  {
+   "model": "lexicon",
+   "lang": "mk",
+   "n": 135,
+   "f1_neg": 0.5423728813559322,
+   "f1_neutral": 0.6266666666666666,
+   "f1_pos": 0.3934426229508196,
+   "macro_f1": 0.5208273903244728,
+   "accuracy": 0.5555555555555556,
+   "ci_low": 0.4246902240109796,
+   "ci_high": 0.6027270185164921,
+   "ms_per_article": 0.547861861591895,
+   "confusion": {
+    "neg": {
+     "neg": 16,
+     "neutral": 9,
+     "pos": 3
+    },
+    "neutral": {
+     "neg": 14,
+     "neutral": 47,
+     "pos": 25
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 8,
+     "pos": 12
+    }
+   }
+  },
+  {
+   "model": "lexicon",
+   "lang": "sq",
+   "n": 154,
+   "f1_neg": 0.3137254901960784,
+   "f1_neutral": 0.5298013245033113,
+   "f1_pos": 0.4528301886792453,
+   "macro_f1": 0.4321190011262117,
+   "accuracy": 0.4675324675324675,
+   "ci_low": 0.3508443393127012,
+   "ci_high": 0.5138985155838965,
+   "ms_per_article": 0.547861861591895,
+   "confusion": {
+    "neg": {
+     "neg": 8,
+     "neutral": 14,
+     "pos": 10
+    },
+    "neutral": {
+     "neg": 10,
+     "neutral": 40,
+     "pos": 36
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 11,
+     "pos": 24
+    }
+   }
+  },
+  {
+   "model": "lexicon",
+   "lang": "all",
+   "n": 289,
+   "f1_neg": 0.4363636363636364,
+   "f1_neutral": 0.5780730897009967,
+   "f1_pos": 0.43113772455089816,
+   "macro_f1": 0.4818581502051771,
+   "accuracy": 0.5086505190311419,
+   "ci_low": 0.4172600619195046,
+   "ci_high": 0.5415576040362657,
+   "ms_per_article": 0.547861861591895,
+   "confusion": {
+    "neg": {
+     "neg": 24,
+     "neutral": 23,
+     "pos": 13
+    },
+    "neutral": {
+     "neg": 24,
+     "neutral": 87,
+     "pos": 61
+    },
+    "pos": {
+     "neg": 2,
+     "neutral": 19,
+     "pos": 36
+    }
+   }
+  },
+  {
+   "model": "horizon-base",
+   "lang": "mk",
+   "n": 135,
+   "f1_neg": 0.5925925925925927,
+   "f1_neutral": 0.8047337278106508,
+   "f1_pos": 0.6808510638297872,
+   "macro_f1": 0.6927257947443435,
+   "accuracy": 0.7407407407407407,
+   "ci_low": 0.5943223443223443,
+   "ci_high": 0.7729300933787483,
+   "ms_per_article": 511.0634200726646,
+   "confusion": {
+    "neg": {
+     "neg": 16,
+     "neutral": 11,
+     "pos": 1
+    },
+    "neutral": {
+     "neg": 9,
+     "neutral": 68,
+     "pos": 9
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 4,
+     "pos": 16
+    }
+   }
+  },
+  {
+   "model": "horizon-base",
+   "lang": "sq",
+   "n": 154,
+   "f1_neg": 0.5,
+   "f1_neutral": 0.7340425531914895,
+   "f1_pos": 0.5937499999999999,
+   "macro_f1": 0.6092641843971631,
+   "accuracy": 0.6623376623376623,
+   "ci_low": 0.5165829458416772,
+   "ci_high": 0.687336156483162,
+   "ms_per_article": 511.0634200726646,
+   "confusion": {
+    "neg": {
+     "neg": 14,
+     "neutral": 17,
+     "pos": 1
+    },
+    "neutral": {
+     "neg": 9,
+     "neutral": 69,
+     "pos": 8
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 16,
+     "pos": 19
+    }
+   }
+  },
+  {
+   "model": "horizon-base",
+   "lang": "all",
+   "n": 289,
+   "f1_neg": 0.5454545454545454,
+   "f1_neutral": 0.7675070028011204,
+   "f1_pos": 0.6306306306306307,
+   "macro_f1": 0.6478640596287656,
+   "accuracy": 0.698961937716263,
+   "ci_low": 0.5824135063559402,
+   "ci_high": 0.7042259013843003,
+   "ms_per_article": 511.0634200726646,
+   "confusion": {
+    "neg": {
+     "neg": 30,
+     "neutral": 28,
+     "pos": 2
+    },
+    "neutral": {
+     "neg": 18,
+     "neutral": 137,
+     "pos": 17
+    },
+    "pos": {
+     "neg": 2,
+     "neutral": 20,
+     "pos": 35
+    }
+   }
+  },
+  {
+   "model": "horizon-small",
+   "lang": "mk",
+   "n": 135,
+   "f1_neg": 0.43478260869565216,
+   "f1_neutral": 0.7771428571428571,
+   "f1_pos": 0.6530612244897959,
+   "macro_f1": 0.6216622301094351,
+   "accuracy": 0.6962962962962963,
+   "ci_low": 0.5202646030163478,
+   "ci_high": 0.7042582689641513,
+   "ms_per_article": 246.49623853979253,
+   "confusion": {
+    "neg": {
+     "neg": 10,
+     "neutral": 17,
+     "pos": 1
+    },
+    "neutral": {
+     "neg": 7,
+     "neutral": 68,
+     "pos": 11
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 4,
+     "pos": 16
+    }
+   }
+  },
+  {
+   "model": "horizon-small",
+   "lang": "sq",
+   "n": 154,
+   "f1_neg": 0.39215686274509803,
+   "f1_neutral": 0.7225130890052355,
+   "f1_pos": 0.606060606060606,
+   "macro_f1": 0.5735768526036465,
+   "accuracy": 0.6428571428571429,
+   "ci_low": 0.47928283883340067,
+   "ci_high": 0.6564800547851395,
+   "ms_per_article": 246.49623853979253,
+   "confusion": {
+    "neg": {
+     "neg": 10,
+     "neutral": 21,
+     "pos": 1
+    },
+    "neutral": {
+     "neg": 8,
+     "neutral": 69,
+     "pos": 9
+    },
+    "pos": {
+     "neg": 1,
+     "neutral": 15,
+     "pos": 20
+    }
+   }
+  },
+  {
+   "model": "horizon-small",
+   "lang": "all",
+   "n": 289,
+   "f1_neg": 0.41237113402061853,
+   "f1_neutral": 0.7486338797814207,
+   "f1_pos": 0.6260869565217391,
+   "macro_f1": 0.5956973234412595,
+   "accuracy": 0.6678200692041523,
+   "ci_low": 0.535407903659177,
+   "ci_high": 0.6559390419654932,
+   "ms_per_article": 246.49623853979253,
+   "confusion": {
+    "neg": {
+     "neg": 20,
+     "neutral": 38,
+     "pos": 2
+    },
+    "neutral": {
+     "neg": 15,
+     "neutral": 137,
+     "pos": 20
+    },
+    "pos": {
+     "neg": 2,
+     "neutral": 19,
+     "pos": 36
+    }
+   }
+  }
+ ]
+}

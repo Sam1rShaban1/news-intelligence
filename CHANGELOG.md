@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Sentiment model is swappable via settings (`NEWS_SENTIMENT_MODEL_PATH`,
+  `NEWS_SENTIMENT_TOKENIZER_PATH`, `NEWS_SENTIMENT_CONFIG_PATH`,
+  `NEWS_SENTIMENT_MAX_TOKENS`); class order is read from the model's
+  `config.json`.
+- News sentiment benchmark (`eval/fetch_sademma.py`, `eval/sample_sentiment.py`,
+  `eval/run_sentiment.py`, `eval/sentiment_guideline.md`) on SADEmma 1.0 (mk, sq)
+  plus in-house tr/en sets. First results: the current model scores macro-F1
+  0.26 on full articles (near-always neutral); Horizon-Labs
+  multilingual-sentiment-base scores 0.65.
+
 Graph integrity fixes from an external review. **After deploying:** run
 `DRY_RUN=1 docker compose run --rm worker scripts/renormalize_entities.py`,
 check the plan, then run it without `DRY_RUN`.
