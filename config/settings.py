@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     # transformer = force ONNX (falls back if missing); lexicon = skip ONNX.
     sentiment_model: str = "auto"
     sentiment_model_path: str = "/app/models/sentiment.onnx"
+    # Swap the sentiment model without code changes (see src/nlp/sentiment_onnx.py).
+    # Empty = sibling files of sentiment_model_path (sentiment_tokenizer.json /
+    # sentiment_config.json). The config's id2label sets the class order.
+    sentiment_tokenizer_path: str = ""
+    sentiment_config_path: str = ""
+    sentiment_max_tokens: int = 512
 
     # API protection. If `api_key` is set, every API route (except /health) requires
     # an `X-API-Key` header matching it. Leave empty to disable auth (single-tenant,
