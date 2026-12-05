@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     # safety switch on top of that. Set to "false" in docker-compose.pi.yml.
     feature_ner: bool = True
     feature_embeddings: bool = True
+    # Persist the deterministic hashing fallback when the embedding model is
+    # missing. Off by default: those vectors are not comparable with real ones.
+    embeddings_allow_hashing: bool = False
     feature_pdf_export: bool = True
     feature_alerts: bool = True
 

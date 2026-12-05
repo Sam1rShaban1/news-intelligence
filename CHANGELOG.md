@@ -24,6 +24,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   length-sorted batches, ONNX Runtime memory arena off. The `worker` container
   limit is raised to 2 GB. **After deploying:** `docker compose run --rm worker
   scripts/rescore_articles.py --only sentiment,stories`.
+### Fixed
+- **`:latest` pointed at the pi image.** `docker/metadata-action` has no
+  `latest` input, so `latest: false` was ignored and the semver rule tagged every
+  backend job `latest`; the multi-arch pi build finished last and won. VPS
+  deployments following `latest` silently ran without NER, the sentiment
+  transformer or the embedding model. The flag now lives in `flavor`.
+- **NER marked articles `analyzed` with no entities when its model was
+  missing.** The NER service no longer claims work if the model cannot load.
+- **Embeddings worker stored hashing-fallback vectors** when fastembed was
+  missing. It now refuses unless `NEWS_EMBEDDINGS_ALLOW_HASHING=true`.
+
+**Repair after deploying the VPS image:**
+`scripts/repair_pipeline.py --ner --embeddings` (requeue entity-less articles,
+recompute embeddings), then `scripts/rescore_articles.py` (sentiment).
 
 Graph integrity fixes from an external review. **After deploying:** run
 `DRY_RUN=1 docker compose run --rm worker scripts/renormalize_entities.py`,
